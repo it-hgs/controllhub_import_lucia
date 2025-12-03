@@ -1,0 +1,90 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+
+class SalesInvoiceHead extends Model
+{
+    use SoftDeletes;
+
+    protected $table = 'sales_invoice_heads';
+
+    protected $primaryKey = 'id';
+    public $incrementing = true;
+
+    protected $keyType = 'int';
+
+    protected $fillable = [
+        'site_code',
+        'invoice_number',
+        'sales_order_number',
+        'type',
+        'van_eod_number',
+        'cashbill_number',
+        'retailer_code',
+        'retailer_name',
+        'sales_representative_code',
+        'invoice_date',
+        'sales_order_date',
+        'delivered_date',
+        'proof_of_delivery_date',
+        'terms',
+        'remarks',
+        'billing_retailer_code',
+        'billing_retailer_name',
+        'invoice_discount',
+        'invoice_discrepancy',
+        'promotional_discount',
+        'line_count',
+        'net_value',
+        'remarks2',
+        'customer_purchase_order_number',
+        'last_updated_at',
+        'upload_status',
+        'uploaded_at',
+        'upload_message',
+        'is_retailer_valid',
+        'is_terms_valid',
+        'user_id',
+    ];
+
+    public function user()
+    {
+        return $this->belongsTo(\App\Models\User::class);
+    }
+
+    protected $casts = [
+        'invoice_date' => 'date',
+        'sales_order_date' => 'date',
+        'delivered_date' => 'date',
+        'proof_of_delivery_date' => 'date',
+        'last_updated_at' => 'datetime',
+
+        'uploaded_at' => 'datetime',
+
+        'invoice_discount' => 'decimal:2',
+        'invoice_discrepancy' => 'decimal:2',
+        'promotional_discount' => 'decimal:2',
+        'net_value' => 'decimal:2',
+    ];
+
+    public function details()
+    {
+        return $this->hasMany(SalesInvoiceDetail::class, 'invoice_number', 'invoice_number');
+    }
+
+    protected static function booted()
+    {
+        static::deleting(function (SalesInvoiceHead $head) {
+            // Jangan ikut forceDelete, cukup softDelete detailnya juga
+            if (! $head->isForceDeleting()) {
+                $head->details()->delete();
+            } else {
+                // Jika suatu saat kamu forceDelete head, detail juga dihapus permanen
+                $head->details()->forceDelete();
+            }
+        });
+    }
+}
