@@ -1,59 +1,127 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# DOME - Sales Invoice Sync System
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Sistem ini dibangun menggunakan **Laravel Filament** untuk mengelola dan menyinkronkan data Sales Invoice dari file Excel/CSV ke server SQL Server (RCM).
 
-## About Laravel
+## 📂 Struktur Sistem
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+### 1. Resources (Filament)
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+-   **SalesInvoiceHeadResource**: Mengelola header invoice.
+    -   **Tables**: `SalesInvoiceHeadsTable` (Menampilkan daftar invoice, status upload, dan aksi).
+    -   **Actions**:
+        -   `ImportAction`: Upload file Excel/CSV.
+        -   `CheckStoreData`: Validasi kode toko dengan master data SQL Server.
+        -   `CheckTerms`: Validasi terms pembayaran.
+        -   `SendOne`: Kirim satu invoice ke RCM.
+        -   `SendSelected` (Bulk): Kirim banyak invoice terpilih.
+        -   `SendAllPending`: Kirim semua invoice yang statusnya pending.
+-   **SalesInvoiceDetailResource**: Mengelola detail item invoice.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+### 2. Services
 
-## Learning Laravel
+-   **SalesInvoiceSyncService**: Service utama untuk menangani logika sinkronisasi.
+    -   `sendOne()`: Mengirim satu invoice beserta detailnya.
+    -   `sendMany()`: Mengirim banyak invoice sekaligus.
+    -   `generateOrGetInvImpCode()`: Membuat kode unik untuk sinkronisasi.
+    -   `parseDiscountPercentage()`: Konversi format diskon string ("0+3+0") ke float.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+### 3. Models
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+-   **Local (MySQL)**:
+    -   `SalesInvoiceHead`: Data header invoice (staging).
+    -   `SalesInvoiceDetail`: Data detail invoice (staging).
+-   **External (SQL Server / MySQL HR)**:
+    -   `MsCabang` (`mysql_hr`): Master data cabang untuk lookup `rec_comcode` & `rec_areacode`.
+    -   `Retailer` (`sqlsrv_tgu`): Master data toko untuk validasi.
+    -   `SqlServerSalesInvoiceHead` (`sqlsrv_tgu`): Tabel tujuan header di SQL Server.
+    -   `SqlServerSalesInvoiceDetail` (`sqlsrv_tgu`): Tabel tujuan detail di SQL Server.
 
-## Laravel Sponsors
+---
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+## 🗄️ Database Structure
 
-### Premium Partners
+### `sales_invoice_heads` (Staging)
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+Menyimpan data header invoice sementara sebelum dikirim.
 
-## Contributing
+-   `invoice_number`: Primary Key.
+-   `site_code`: Kode lokasi (dari Excel).
+-   `retailer_code`: Kode toko.
+-   `upload_status`: `pending`, `sent`, `failed`.
+-   `is_retailer_valid`: Status validasi toko (1=Valid, 0=Invalid).
+-   `is_terms_valid`: Status validasi terms (1=Valid, 0=Invalid).
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+### `sales_invoice_details` (Staging)
 
-## Code of Conduct
+Menyimpan detail item per invoice.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+-   `invoice_number`: Foreign Key ke Head.
+-   `discount_percentage`: Diskon dalam format string (contoh: "2.5+1").
 
-## Security Vulnerabilities
+---
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+## 🚀 Fitur Utama
 
-## License
+1.  **Import Excel/CSV**: Upload data invoice massal dengan mudah.
+2.  **Validasi Data**:
+    -   **Cek Toko**: Memastikan kode toko ada di master data SQL Server.
+    -   **Cek Terms**: Memastikan terms pembayaran sesuai dengan tipe toko (Cash/Credit).
+3.  **Sinkronisasi ke RCM**:
+    -   **Dynamic Branch Selection**: User memilih cabang saat mengirim data. Pilihan ini menentukan `rec_comcode` dan `rec_areacode` di SQL Server.
+    -   **Pre-Sync Validation**: Mencegah pengiriman jika data toko atau terms belum valid.
+    -   **Error Handling**: Jika gagal, status berubah jadi `failed` dan pesan error tersimpan.
+4.  **Notifikasi Database**: Riwayat aksi (Import, Check, Sync) tersimpan di pusat notifikasi (ikon lonceng).
+5.  **Preserve Data**: Invoice yang sudah terkirim (`sent`) tidak dihapus, tapi disembunyikan dari tabel utama agar rapi.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+---
+
+## 📖 Cara Pemakaian
+
+### 1. Import Data
+
+1.  Klik tombol **Import CSV** di atas tabel.
+2.  Upload file Excel/CSV yang berisi data invoice.
+3.  Tunggu proses import selesai (muncul notifikasi).
+
+### 2. Validasi Data (Wajib)
+
+Sebelum mengirim, data harus divalidasi:
+
+1.  Klik **Check Data Toko**. Sistem akan mengecek kode toko ke server pusat.
+2.  Klik **Check Terms**. Sistem akan memverifikasi kesesuaian terms pembayaran.
+3.  Pastikan kolom **Status Toko** dan **Status Terms** berubah menjadi **Valid** (Hijau).
+
+### 3. Kirim ke Server (Sync)
+
+Anda bisa mengirim data dengan 3 cara. Semua cara akan memunculkan popup **Pilih Cabang / Area**:
+
+-   **Kirim Satu per Satu**:
+
+    -   Klik tombol panah (⬆️) di baris invoice yang ingin dikirim.
+    -   Pilih Cabang, lalu konfirmasi.
+
+-   **Kirim Massal (Bulk)**:
+
+    -   Centang beberapa invoice di sebelah kiri tabel.
+    -   Klik menu **Tindakan** (Bulk Actions) -> **Kirim yang dipilih ke RCM**.
+    -   Pilih Cabang, lalu konfirmasi.
+
+-   **Kirim Semua Pending**:
+    -   Klik tombol **Kirim Semua Pending** (warna oranye) di bagian atas tabel.
+    -   Pilih Cabang, lalu konfirmasi.
+    -   Sistem akan mengirim semua invoice yang statusnya masih `pending` atau `failed`.
+
+### 4. Monitoring
+
+-   **Sukses**: Invoice hilang dari tabel (karena status jadi `sent`).
+-   **Gagal**: Invoice tetap di tabel, status jadi `failed` (merah). Cek pesan error untuk perbaikan.
+-   **Riwayat**: Klik ikon lonceng di pojok kanan atas untuk melihat riwayat proses.
+
+---
+
+## 👨‍💻 Author
+
+Dibuat oleh: **Hagi Ihsan**
+
+-   [GitHub](https://github.com/hagiik)
+-   [LinkedIn](https://id.linkedin.com/in/hagiik)
