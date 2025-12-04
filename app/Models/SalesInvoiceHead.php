@@ -47,6 +47,7 @@ class SalesInvoiceHead extends Model
         'upload_message',
         'is_retailer_valid',
         'is_terms_valid',
+        'is_invoice_unique',
         'user_id',
     ];
 

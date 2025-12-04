@@ -30,7 +30,7 @@ class SalesInvoiceHeadsTable
     {
         return $table
             ->poll('5s')
-            ->modifyQueryUsing(fn ($query) => $query->where('user_id', auth()->id())->where('upload_status', '!=', 'sent')->orderBy('is_retailer_valid', 'asc')->orderBy('is_terms_valid', 'asc'))
+            ->modifyQueryUsing(fn ($query) => $query->where('user_id', auth()->id())->where('upload_status', '!=', 'sent')->orderBy('is_invoice_unique', 'asc')->orderBy('is_retailer_valid', 'asc')->orderBy('is_terms_valid', 'asc'))
             ->columns([
                 TextColumn::make('invoice_number')
                     ->searchable()
@@ -108,6 +108,30 @@ class SalesInvoiceHeadsTable
                         default => null,
                     }),
 
+                TextColumn::make('is_invoice_unique')
+                    ->label('Unique')
+                    ->badge()
+                    ->sortable()
+                    ->colors([
+                        'success' => true,
+                        'danger' => false,
+                    ])
+                    ->formatStateUsing(fn ($state) => match ($state) {
+                        true => 'Unique',
+                        false => 'Duplicate',
+                        default => 'Unchecked',
+                    })
+                    ->icon(fn ($state) => match ($state) {
+                        true => 'heroicon-o-check-circle',
+                        false => 'heroicon-o-x-circle',
+                        default => 'heroicon-o-question-mark-circle',
+                    })
+                    ->tooltip(fn ($state) => match ($state) {
+                        true => 'Invoice belum ada di RCM (Aman)',
+                        false => 'Invoice sudah ada di RCM (Duplikat)',
+                        default => 'Belum dicek',
+                    }),
+
                 TextColumn::make('net_value')
                     ->numeric(2)
                     ->sortable()
@@ -178,6 +202,13 @@ class SalesInvoiceHeadsTable
                         1 => 'Valid',
                         0 => 'Tidak Valid',
                     ]),
+
+                SelectFilter::make('is_invoice_unique')
+                    ->label('Status Unique')
+                    ->options([
+                        1 => 'Unique',
+                        0 => 'Duplicate',
+                    ]),
             ])
             ->headerActions([
 
@@ -186,7 +217,7 @@ class SalesInvoiceHeadsTable
                     ->label('Check Data Toko')
                     ->icon('heroicon-o-check-circle')
                     ->color('warning')
-                    ->action(function () {
+                    ->action(function (\Livewire\Component $livewire) {
                         $retailerCodes = SalesInvoiceHead::where('user_id', auth()->id())
                             ->where('upload_status', 'pending')
                             ->distinct()
@@ -201,12 +232,12 @@ class SalesInvoiceHeadsTable
                             return;
                         }
 
-                        // Check against SQL Server Retailer
+                        // Check against RCM Retailer
                         try {
                             $existingRetailers = Retailer::whereIn('code', $retailerCodes)->pluck('code')->toArray();
                         } catch (\Throwable $e) {
                              Notification::make()
-                                ->title('Gagal koneksi ke SQL Server')
+                                ->title('Gagal koneksi ke RCM')
                                 ->body($e->getMessage())
                                 ->danger()
                                 ->send();
@@ -225,7 +256,10 @@ class SalesInvoiceHeadsTable
                             SalesInvoiceHead::where('user_id', auth()->id())
                                 ->whereIn('retailer_code', $missingRetailers)
                                 ->where('upload_status', 'pending')
-                                ->update(['is_retailer_valid' => false]);
+                                ->update([
+                                    'is_retailer_valid' => false,
+                                    'is_terms_valid'    => false, // Also invalidate terms if retailer is missing
+                                ]);
                         }
 
                         if ($missingRetailers->isEmpty()) {
@@ -236,20 +270,22 @@ class SalesInvoiceHeadsTable
                                 ->sendToDatabase(auth()->user());
                         } else {
                             Notification::make()
-                                ->title('Data toko tidak ditemukan di SQL Server')
+                                ->title('Data toko tidak ditemukan di RCM')
                                 ->body('Kode toko: ' . $missingRetailers->implode(', '))
                                 ->danger()
                                 ->persistent()
                                 ->send()
                                 ->sendToDatabase(auth()->user());
                         }
+
+                        $livewire->dispatch('refreshStats');
                     }),
 
                 Action::make('checkTerms')
                     ->label('Check Terms')
                     ->icon('heroicon-o-document-check')
                     ->color('info')
-                    ->action(function () {
+                    ->action(function (\Livewire\Component $livewire) {
                         $pendingInvoices = SalesInvoiceHead::where('user_id', auth()->id())
                             ->where('upload_status', 'pending')
                             ->get();
@@ -268,7 +304,7 @@ class SalesInvoiceHeadsTable
                             $retailers = Retailer::whereIn('code', $retailerCodes)->get()->keyBy('code');
                         } catch (\Throwable $e) {
                             Notification::make()
-                                ->title('Gagal koneksi ke SQL Server')
+                                ->title('Gagal koneksi ke RCM')
                                 ->body($e->getMessage())
                                 ->danger()
                                 ->send();
@@ -281,9 +317,9 @@ class SalesInvoiceHeadsTable
                             $retailer = $retailers->get($invoice->retailer_code);
                             
                             if (!$retailer) {
-                                // If retailer not found, we can't validate terms properly, or consider it invalid?
-                                // Let's skip or mark as invalid? 
-                                // Ideally Check Data Toko handles existence. Here we just check terms logic.
+                                // If retailer not found, mark terms as invalid too
+                                $invoice->update(['is_terms_valid' => false]);
+                                $invalidCount++;
                                 continue; 
                             }
 
@@ -292,14 +328,14 @@ class SalesInvoiceHeadsTable
                             $terms = $invoice->terms;
                             $isValid = false;
 
-                            // Rule: Cash/0 -> Terms 0, Credit/1-12 -> Terms != 0
-                            if (in_array($normalizedAttr, ['cash', '0'])) {
+                            // Rule: Cash/Tunai/0 -> Terms 0
+                            // Credit/Kredit/Tempo/1-12 -> Terms != 0
+                            if (in_array($normalizedAttr, ['cash', 'tunai', '0'])) {
                                 $isValid = ($terms == 0);
-                            } elseif ($normalizedAttr === 'credit' || in_array($normalizedAttr, array_map('strval', range(1, 12)))) {
+                            } elseif (in_array($normalizedAttr, ['credit', 'kredit', 'tempo']) || in_array($normalizedAttr, array_map('strval', range(1, 12)))) {
                                 $isValid = ($terms != 0);
                             } else {
-                                // Unknown attribute, mark as invalid or handle specifically?
-                                // For now, let's assume if it's not explicitly Cash/Credit/0-12, it might be invalid or we just default to false
+                                // Unknown attribute
                                 $isValid = false; 
                             }
 
@@ -323,6 +359,73 @@ class SalesInvoiceHeadsTable
                                 ->send()
                                 ->sendToDatabase(auth()->user());
                         }
+
+                        $livewire->dispatch('refreshStats');
+                    }),
+
+                Action::make('checkInvoiceExists')
+                    ->label('Check Invoice di RCM')
+                    ->icon('heroicon-o-magnifying-glass-circle')
+                    ->color('danger')
+                    ->action(function (\Livewire\Component $livewire) {
+                        $pendingInvoices = SalesInvoiceHead::where('user_id', auth()->id())
+                            ->where('upload_status', 'pending')
+                            ->get();
+
+                        if ($pendingInvoices->isEmpty()) {
+                            Notification::make()
+                                ->title('Tidak ada data pending')
+                                ->warning()
+                                ->send();
+                            return;
+                        }
+
+                        $invoiceNumbers = $pendingInvoices->pluck('invoice_number')->unique()->filter();
+
+                        try {
+                            $existingInvoices = \App\Models\SqlServer\SqlServerSalesInvoiceHead::whereIn('invoice_number', $invoiceNumbers)
+                                ->pluck('invoice_number')
+                                ->toArray();
+                        } catch (\Throwable $e) {
+                            Notification::make()
+                                ->title('Gagal koneksi ke RCM')
+                                ->body($e->getMessage())
+                                ->danger()
+                                ->send();
+                            return;
+                        }
+
+                        // Update status in DB
+                        SalesInvoiceHead::where('user_id', auth()->id())
+                            ->whereIn('invoice_number', $invoiceNumbers)
+                            ->where('upload_status', 'pending')
+                            ->update(['is_invoice_unique' => true]); // Default to true
+
+                        if (!empty($existingInvoices)) {
+                            SalesInvoiceHead::where('user_id', auth()->id())
+                                ->whereIn('invoice_number', $existingInvoices)
+                                ->where('upload_status', 'pending')
+                                ->update(['is_invoice_unique' => false]); // Mark duplicates as false
+                        }
+
+                        if (empty($existingInvoices)) {
+                            Notification::make()
+                                ->title('Semua Invoice Aman')
+                                ->body('Belum ada invoice yang terdaftar di RCM.')
+                                ->success()
+                                ->send()
+                                ->sendToDatabase(auth()->user());
+                        } else {
+                            Notification::make()
+                                ->title('Ditemukan Invoice Duplikat di RCM')
+                                ->body('Invoice berikut sudah ada: ' . implode(', ', $existingInvoices))
+                                ->danger()
+                                ->persistent()
+                                ->send()
+                                ->sendToDatabase(auth()->user());
+                        }
+
+                        $livewire->dispatch('refreshStats');
                     }),
 
                 // Import dari CSV (bisa dibuat dari Excel)
@@ -345,7 +448,7 @@ class SalesInvoiceHeadsTable
                     ->icon('heroicon-o-paper-airplane')
                     ->color('warning')
                     ->requiresConfirmation()
-                    ->action(function (array $data) {
+                    ->action(function (array $data, \Livewire\Component $livewire) {
                         /** @var SalesInvoiceSyncService $service */
                         $service = app(SalesInvoiceSyncService::class);
 
@@ -364,7 +467,8 @@ class SalesInvoiceHeadsTable
                         }
 
                         $forcedSiteCode = $data['site_code_selection'] ?? null;
-                        $result = $service->sendMany($pendingHeads, $forcedSiteCode);
+                        $forcedClient = $data['client_selection'] ?? null;
+                        $result = $service->sendMany($pendingHeads, $forcedSiteCode, $forcedClient);
 
                         Notification::make()
                             ->title('Kirim Semua Selesai')
@@ -372,6 +476,8 @@ class SalesInvoiceHeadsTable
                             ->success()
                             ->send()
                             ->sendToDatabase(auth()->user());
+
+                        $livewire->dispatch('refreshStats');
                     })
                     ->form([
                         \Filament\Forms\Components\Select::make('site_code_selection')
@@ -380,7 +486,15 @@ class SalesInvoiceHeadsTable
                                 return \App\Models\SqlServer\MsCabang::pluck('cab_desc', 'cab_code');
                             })
                             ->searchable()
+                            ->searchable()
                             ->required(),
+                        \Filament\Forms\Components\Select::make('client_selection')
+                            ->label('Pilih Client (Optional)')
+                            ->options(function () {
+                                return \App\Models\SqlServer\MsGudang::distinct()->pluck('Gudang_code', 'Gudang_code')->toArray();
+                            })
+                            ->searchable()
+                            ->placeholder('Biarkan kosong untuk auto-detect'),
                     ]),
 
                 
@@ -394,12 +508,13 @@ class SalesInvoiceHeadsTable
                     ->color('success')
                     ->requiresConfirmation()
                     ->visible(fn (SalesInvoiceHead $record) => $record->upload_status !== 'sent')
-                    ->action(function (SalesInvoiceHead $record, array $data) {
+                    ->action(function (SalesInvoiceHead $record, array $data, \Livewire\Component $livewire) {
                         /** @var SalesInvoiceSyncService $service */
                         $service = app(SalesInvoiceSyncService::class);
 
                         $forcedSiteCode = $data['site_code_selection'] ?? null;
-                        $result = $service->sendOne($record, $forcedSiteCode);
+                        $forcedClient = $data['client_selection'] ?? null;
+                        $result = $service->sendOne($record, $forcedSiteCode, $forcedClient);
 
                         Notification::make()
                             ->title($result['success'] ? 'Berhasil' : 'Gagal')
@@ -407,6 +522,8 @@ class SalesInvoiceHeadsTable
                             ->{$result['success'] ? 'success' : 'danger'}()
                             ->send()
                             ->sendToDatabase(auth()->user());
+
+                        $livewire->dispatch('refreshStats');
                     })
                     ->form([
                         \Filament\Forms\Components\Select::make('site_code_selection')
@@ -415,7 +532,15 @@ class SalesInvoiceHeadsTable
                                 return \App\Models\SqlServer\MsCabang::pluck('cab_desc', 'cab_code');
                             })
                             ->searchable()
+                            ->searchable()
                             ->required(),
+                        \Filament\Forms\Components\Select::make('client_selection')
+                            ->label('Pilih Client (Optional)')
+                            ->options(function () {
+                                return \App\Models\SqlServer\MsGudang::distinct()->pluck('Gudang_code', 'Gudang_code')->toArray();
+                            })
+                            ->searchable()
+                            ->placeholder('Biarkan kosong untuk auto-detect'),
                     ]),
             ])
             ->toolbarActions([
@@ -426,12 +551,13 @@ class SalesInvoiceHeadsTable
                         ->icon('heroicon-m-arrow-up-tray')
                         ->color('success')
                         ->requiresConfirmation()
-                        ->action(function (Collection $records, array $data) {
+                        ->action(function (Collection $records, array $data, \Livewire\Component $livewire) {
                             /** @var SalesInvoiceSyncService $service */
                             $service = app(SalesInvoiceSyncService::class);
 
                             $forcedSiteCode = $data['site_code_selection'] ?? null;
-                            $result = $service->sendMany($records, $forcedSiteCode);
+                            $forcedClient = $data['client_selection'] ?? null;
+                            $result = $service->sendMany($records, $forcedSiteCode, $forcedClient);
 
                             Notification::make()
                                 ->title('Kirim bulk selesai')
@@ -439,6 +565,8 @@ class SalesInvoiceHeadsTable
                                 ->success()
                                 ->send()
                                 ->sendToDatabase(auth()->user());
+
+                            $livewire->dispatch('refreshStats');
                         })
                         ->form([
                             \Filament\Forms\Components\Select::make('site_code_selection')
@@ -447,7 +575,15 @@ class SalesInvoiceHeadsTable
                                     return \App\Models\SqlServer\MsCabang::pluck('cab_desc', 'cab_code');
                                 })
                                 ->searchable()
+                                ->searchable()
                                 ->required(),
+                            \Filament\Forms\Components\Select::make('client_selection')
+                                ->label('Pilih Client (Optional)')
+                                ->options(function () {
+                                    return \App\Models\SqlServer\MsGudang::distinct()->pluck('Gudang_code', 'Gudang_code')->toArray();
+                                })
+                                ->searchable()
+                                ->placeholder('Biarkan kosong untuk auto-detect'),
                         ]),
                 ]),
             ]);

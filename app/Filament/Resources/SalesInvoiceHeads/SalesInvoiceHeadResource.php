@@ -15,6 +15,7 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
+use UnitEnum;
 
 class SalesInvoiceHeadResource extends Resource
 {
@@ -22,6 +23,7 @@ class SalesInvoiceHeadResource extends Resource
     protected static ?string $navigationLabel = 'Sales Invoice Head';
     protected static ?string $pluralLabel = 'Sales Invoice Heads';
     protected static ?string $modelLabel = 'Sales Invoice Head';
+    protected static string | UnitEnum | null $navigationGroup = 'Import';
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedDocumentText;
 
     public static function form(Schema $schema): Schema

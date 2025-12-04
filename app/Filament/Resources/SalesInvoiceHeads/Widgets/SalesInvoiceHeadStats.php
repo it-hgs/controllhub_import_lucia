@@ -8,6 +8,8 @@ use Filament\Widgets\StatsOverviewWidget\Stat;
 
 class SalesInvoiceHeadStats extends BaseWidget
 {
+    protected $listeners = ['refreshStats' => '$refresh'];
+
     protected function getStats(): array
     {
         return [

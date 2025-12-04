@@ -1,0 +1,14 @@
+@import '../../../../vendor/filament/filament/resources/css/theme.css';
+@import '../../app.css';
+/* @import '../../../../vendor/pxlrbt/filament-activity-log/resources/css/styles.css'; */
+
+@source '../../../../vendor/wire-elements/**/*.blade.php';
+@source '../../../../app/Filament/**/*';
+@source '../../../../resources/views/filament/**/*';
+@source '../../../../vendor/diogogpinto/filament-auth-ui-enhancer/resources/**/*.blade.php';
+
+@import './panel/index.css';
+@import './widget/index.css';
+@import './table/index.css';
+@import './form/index.css';
+

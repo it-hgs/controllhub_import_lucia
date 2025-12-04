@@ -6,6 +6,7 @@ use App\Models\SalesInvoiceHead;
 use App\Models\SqlServer\SqlServerSalesInvoiceHead;
 use App\Models\SqlServer\SqlServerSalesInvoiceDetail;
 use App\Models\SqlServer\MsCabang;
+use App\Models\SqlServer\MsGudang;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -15,7 +16,7 @@ class SalesInvoiceSyncService
     /**
      * Kirim 1 invoice head + semua detailnya ke SQL Server.
      */
-    public function sendOne(SalesInvoiceHead $head, ?string $forcedSiteCode = null): array
+    public function sendOne(SalesInvoiceHead $head, ?string $forcedSiteCode = null, ?string $forcedClient = null): array
     {
         $head->load('details');
 
@@ -27,6 +28,10 @@ class SalesInvoiceSyncService
 
             if ($head->is_terms_valid !== true) {
                 throw new \Exception("Terms tidak valid atau belum dicek. Silakan jalankan 'Check Terms' terlebih dahulu.");
+            }
+
+            if ($head->is_invoice_unique !== true) {
+                throw new \Exception("Invoice terdeteksi duplikat atau belum dicek. Silakan jalankan 'Check Invoice di RCM' terlebih dahulu.");
             }
 
             // 0. Generate / Get InvImpCode
@@ -42,8 +47,26 @@ class SalesInvoiceSyncService
             $recComcode = $cabang ? $cabang->cab_desc : 'TGU'; // Default fallback if needed
             $recAreacode = $cabang ? $cabang->cab_code : 'HO'; // Default fallback if needed
 
+            // 0.2 Get Gudang Info for Client & Client Status
+            // Asumsi: gdg_code di MsGudang cocok dengan site_code (atau rec_areacode jika site_code beda)
+            // Kita pakai siteCodeToUse karena itu yang merepresentasikan lokasi fisik/logis
+            $gudang = MsGudang::where('Gudang_code', $siteCodeToUse)->first();
+            
+            $client = $gudang ? $gudang->client : null;
+            $clientStatus = $gudang ? $gudang->rec_status : null;
+
+            // Override if forcedClient is provided
+            if ($forcedClient) {
+                $client = $forcedClient;
+                // Try to find status for this client if possible
+                $gudangForClient = MsGudang::where('Gudang_code', $forcedClient)->first();
+                if ($gudangForClient) {
+                    $clientStatus = $gudangForClient->rec_status;
+                }
+            }
+
             // TRANSAKSI di SQL Server
-            DB::connection('sqlsrv_tgu')->transaction(function () use ($head, $invImpCode, $recComcode, $recAreacode) {
+            DB::connection('sqlsrv_tgu')->transaction(function () use ($head, $invImpCode, $recComcode, $recAreacode, $client, $clientStatus) {
 
                 // 1. Upsert HEAD di SQL Server
                 SqlServerSalesInvoiceHead::updateOrCreate(
@@ -56,9 +79,8 @@ class SalesInvoiceSyncService
                         'rec_userupdate'             => auth()->check() ? auth()->user()->name : 'SYSTEM',
                         'rec_datecreated'            => now(),
                         'rec_dateupdate'             => now(),
-                        'rec_status'                 => '1', // Active
+                        'rec_status'                 => '1', // 1 active , 0 inactive
 
-                        // Key Fields (Dynamic)
                         'rec_comcode'                => $recComcode, 
                         'rec_areacode'               => $recAreacode,
                         'invimp_code'                => $invImpCode,
@@ -89,20 +111,20 @@ class SalesInvoiceSyncService
                         'last_updated_at'            => $head->last_updated_at,
 
                         // New Fields (Null/Default)
-                        'branch_code'                => null,
-                        'status'                     => null,
-                        'movloc_code'                => null,
+                        'branch_code'                => $recAreacode,
+                        'status'                     => 'NONE',
+                        'movloc_code'                => 'NONE',
                         'inv_code_lucia'             => null,
                         'status_operasi'             => null,
                         'value_payment_lucia'        => null,
-                        'date'                       => $head->invoice_date,
+                        'date'                       => null,
                         'double'                     => null,
                         'no_plan'                    => null,
-                        'client'                     => null,
-                        'client_status'              => null,
-                        'Dispatch_to'                => null,
-                        'Kulier'                     => null,
-                        'value_print'                => 0,
+                        'client'                     => $client,
+                        'client_status'              => $clientStatus,
+                        'Dispatch_to'                => 'NONE',
+                        'Kulier'                     => 'NONE',
+                        'value_print'                => null,
                         'impval_code'                => null,
                         'impval_code_status'         => null,
                         'generator_code_print'       => null,
