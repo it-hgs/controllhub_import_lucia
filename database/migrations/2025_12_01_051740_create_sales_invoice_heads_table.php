@@ -65,6 +65,7 @@ return new class extends Migration
             // timestamps Laravel biasa, kalau nggak perlu boleh dihapus
             $table->boolean('is_retailer_valid')->nullable();
             $table->boolean('is_terms_valid')->nullable();
+            $table->boolean('is_invoice_unique')->nullable();
             $table->softDeletes();
             $table->timestamps();
         });

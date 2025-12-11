@@ -30,12 +30,14 @@ class SalesInvoiceHeadsTable
     {
         return $table
             ->poll('5s')
-            ->modifyQueryUsing(fn ($query) => $query->where('user_id', auth()->id())->where('upload_status', '!=', 'sent')->orderBy('is_invoice_unique', 'asc')->orderBy('is_retailer_valid', 'asc')->orderBy('is_terms_valid', 'asc'))
+            ->modifyQueryUsing(fn ($query) => $query->where('user_id', auth()->id())->where('upload_status', '!=', 'sent')->withCount('details')->orderBy('is_invoice_unique', 'asc')->orderBy('is_retailer_valid', 'asc')->orderBy('is_terms_valid', 'asc'))
             ->columns([
                 TextColumn::make('invoice_number')
                     ->searchable()
                     ->sortable()
-                    ->label('Invoice No'),
+                    ->label('Invoice No')
+                    ->color(fn ($record) => $record->details_count === 0 ? 'danger' : null)
+                    ->tooltip(fn ($record) => $record->details_count === 0 ? 'Invoice tidak memiliki details (kosong)' : null),
 
                 TextColumn::make('site_code')
                     ->sortable()
@@ -141,7 +143,7 @@ class SalesInvoiceHeadsTable
                 TextColumn::make('last_updated_at')
                     ->dateTime()
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('invoice_number')->searchable(),
+
                 TextColumn::make('site_code'),
                 TextColumn::make('upload_status')
                     ->badge()
@@ -212,6 +214,37 @@ class SalesInvoiceHeadsTable
             ])
             ->headerActions([
 
+
+
+                Action::make('checkIntegrity')
+                    ->label('Check Integrity')
+                    ->icon('heroicon-o-shield-check')
+                    ->color('primary')
+                    ->action(function (\Livewire\Component $livewire) {
+                        $pendingHeads = SalesInvoiceHead::where('user_id', auth()->id())
+                            ->where('upload_status', 'pending')
+                            ->doesntHave('details')
+                            ->get();
+
+                        if ($pendingHeads->isEmpty()) {
+                            Notification::make()
+                                ->title('Integrity Check Passed')
+                                ->body('Semua invoice pending memiliki details.')
+                                ->success()
+                                ->send()
+                                ->sendToDatabase(auth()->user());
+                        } else {
+                            Notification::make()
+                                ->title('Integrity Check Failed')
+                                ->body('Ditemukan invoice tanpa details: ' . $pendingHeads->pluck('invoice_number')->implode(', '))
+                                ->danger()
+                                ->persistent()
+                                ->send()
+                                ->sendToDatabase(auth()->user());
+                        }
+
+                        $livewire->dispatch('refreshStats');
+                    }),
 
                 Action::make('checkStoreData')
                     ->label('Check Data Toko')
@@ -455,6 +488,7 @@ class SalesInvoiceHeadsTable
                         // Ambil semua yang pending milik user ini
                         $pendingHeads = \App\Models\SalesInvoiceHead::where('user_id', auth()->id())
                             ->where('upload_status', '!=', 'sent')
+                            ->has('details')
                             ->get();
 
                         if ($pendingHeads->isEmpty()) {
@@ -509,6 +543,15 @@ class SalesInvoiceHeadsTable
                     ->requiresConfirmation()
                     ->visible(fn (SalesInvoiceHead $record) => $record->upload_status !== 'sent')
                     ->action(function (SalesInvoiceHead $record, array $data, \Livewire\Component $livewire) {
+                        if ($record->details()->count() === 0) {
+                            Notification::make()
+                                ->title('Gagal')
+                                ->body('Invoice tidak memiliki detail item. Tidak dapat dikirim.')
+                                ->danger()
+                                ->send();
+                            return;
+                        }
+
                         /** @var SalesInvoiceSyncService $service */
                         $service = app(SalesInvoiceSyncService::class);
 
@@ -552,12 +595,26 @@ class SalesInvoiceHeadsTable
                         ->color('success')
                         ->requiresConfirmation()
                         ->action(function (Collection $records, array $data, \Livewire\Component $livewire) {
+                            // Filter records that have details
+                            $validRecords = $records->filter(function ($record) {
+                                return $record->details()->count() > 0;
+                            });
+
+                            if ($validRecords->isEmpty()) {
+                                Notification::make()
+                                    ->title('Tidak ada invoice valid')
+                                    ->body('Semua invoice yang dipilih tidak memiliki detail.')
+                                    ->warning()
+                                    ->send();
+                                return;
+                            }
+
                             /** @var SalesInvoiceSyncService $service */
                             $service = app(SalesInvoiceSyncService::class);
 
                             $forcedSiteCode = $data['site_code_selection'] ?? null;
                             $forcedClient = $data['client_selection'] ?? null;
-                            $result = $service->sendMany($records, $forcedSiteCode, $forcedClient);
+                            $result = $service->sendMany($validRecords, $forcedSiteCode, $forcedClient);
 
                             Notification::make()
                                 ->title('Kirim bulk selesai')

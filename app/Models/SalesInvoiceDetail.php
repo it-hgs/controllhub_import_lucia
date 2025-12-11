@@ -7,9 +7,9 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class SalesInvoiceDetail extends Model
 {
-    use SoftDeletes; // <--- tambahkan ini
+    use SoftDeletes;
 
-    protected $connection = 'pgsql';
+
     protected $table = 'sales_invoice_details';
 
     protected $fillable = [
@@ -27,6 +27,7 @@ class SalesInvoiceDetail extends Model
         'net_value',
         'last_updated_at',
         'user_id',
+        'is_unique',
     ];
 
     public function user()
@@ -39,10 +40,9 @@ class SalesInvoiceDetail extends Model
         'eaches_quantity' => 'decimal:2',
         'unit_price' => 'decimal:2',
         'gross_value' => 'decimal:2',
-        // 'gross_value' => 'decimal:2',
-        // 'discount_percentage' => 'decimal:2', // Changed to string
         'net_value' => 'decimal:2',
         'last_updated_at' => 'datetime',
+        'is_unique' => 'boolean',
     ];
 
     public function head()

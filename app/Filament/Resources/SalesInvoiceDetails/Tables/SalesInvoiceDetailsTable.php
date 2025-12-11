@@ -15,6 +15,7 @@ use Filament\Tables\Columns\Summarizers\Sum;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Table;
+use Illuminate\Support\Facades\Auth;
 
 class SalesInvoiceDetailsTable
 {
@@ -22,12 +23,33 @@ class SalesInvoiceDetailsTable
     {
         return $table
             ->poll('5s')
-            ->modifyQueryUsing(fn ($query) => $query->where('user_id', auth()->id()))
+            ->modifyQueryUsing(fn ($query) => $query->where('user_id', Auth::id())->orderBy('is_unique', 'asc'))
             ->columns([
                 TextColumn::make('invoice_number')
                     ->label('Invoice No')
                     ->searchable()
+                    ->label('Invoice No')
+                    ->searchable()
                     ->sortable(),
+
+                TextColumn::make('is_unique')
+                    ->label('Unique')
+                    ->badge()
+                    ->sortable()
+                    ->colors([
+                        'success' => true,
+                        'danger' => false,
+                    ])
+                    ->formatStateUsing(fn ($state) => match ($state) {
+                        true => 'Unique',
+                        false => 'Duplicate',
+                        default => 'Unchecked',
+                    })
+                    ->icon(fn ($state) => match ($state) {
+                        true => 'heroicon-o-check-circle',
+                        false => 'heroicon-o-x-circle',
+                        default => 'heroicon-o-question-mark-circle',
+                    }),
 
                 TextColumn::make('line_number')
                     ->sortable(),
@@ -79,14 +101,78 @@ class SalesInvoiceDetailsTable
                             $q->where('invoice_number', 'like', "%{$v}%")
                         )
                     ),
+                
+                \Filament\Tables\Filters\SelectFilter::make('is_unique')
+                    ->label('Status Unique')
+                    ->options([
+                        1 => 'Unique',
+                        0 => 'Duplicate',
+                    ]),
             ])
             ->headerActions([
+                \Filament\Actions\Action::make('checkDetails')
+                    ->label('Check Detail di RCM')
+                    ->icon('heroicon-o-magnifying-glass-circle')
+                    ->color('danger')
+                    ->action(function (\Livewire\Component $livewire) {
+                        $details = \App\Models\SalesInvoiceDetail::where('user_id', Auth::id())->get();
+
+                        if ($details->isEmpty()) {
+                            \Filament\Notifications\Notification::make()->title('Tidak ada data')->warning()->send();
+                            return;
+                        }
+
+                        $invoiceNumbers = $details->pluck('invoice_number')->unique()->filter();
+
+                        try {
+                            // Ambil semua detail dari RCM yang punya invoice number tersebut
+                            $existingDetails = \App\Models\SqlServer\SqlServerSalesInvoiceDetail::whereIn('invoice_number', $invoiceNumbers)
+                                ->select('invoice_number', 'line_number')
+                                ->get();
+                        } catch (\Throwable $e) {
+                            \Filament\Notifications\Notification::make()->title('Gagal koneksi ke RCM')->body($e->getMessage())->danger()->send();
+                            return;
+                        }
+
+                        // Map existing: "INV-123|1" => true
+                        $existingMap = [];
+                        foreach ($existingDetails as $ed) {
+                            $key = $ed->invoice_number . '|' . $ed->line_number;
+                            $existingMap[$key] = true;
+                        }
+
+                        $duplicateCount = 0;
+
+                        foreach ($details as $detail) {
+                            $key = $detail->invoice_number . '|' . $detail->line_number;
+                            $isUnique = !isset($existingMap[$key]);
+                            
+                            $detail->update(['is_unique' => $isUnique]);
+
+                            if (!$isUnique) {
+                                $duplicateCount++;
+                            }
+                        }
+
+                        if ($duplicateCount === 0) {
+                            \Filament\Notifications\Notification::make()->title('Semua Detail Aman (Unique)')->success()->send();
+                        } else {
+                            \Filament\Notifications\Notification::make()
+                                ->title("Ditemukan {$duplicateCount} detail duplikat")
+                                ->danger()
+                                ->persistent()
+                                ->send();
+                        }
+
+                        $livewire->dispatch('refreshStats'); // Optional if you have stats
+                    }),
+
                 ImportAction::make()
                     ->label('Import CSV')
                     ->icon('heroicon-o-arrow-up-tray')
                     ->color('primary')
                     ->importer(SalesInvoiceDetailImporter::class)
-                    ->options(fn () => ['user_id' => auth()->id()]),
+                    ->options(fn () => ['user_id' => Auth::id()]),
 
                 ExportAction::make()
                     ->label('Export')

@@ -113,18 +113,21 @@ return [
             'trust_server_certificate' => env('DB_TRUST_SERVER_CERTIFICATE', 'false'),
         ],
 
-        'sqlsrv_tgu' => [
-            'driver' => 'sqlsrv',
-            'host' => env('SQLSRV_TGU_HOST', 'localhost'),
-            'port' => env('SQLSRV_TGU_PORT', '1433'),
-            'database' => env('SQLSRV_TGU_DATABASE', 'laravel'),
-            'username' => env('SQLSRV_TGU_USERNAME', 'root'),
-            'password' => env('SQLSRV_TGU_PASSWORD', ''),
-            'charset' => env('DB_CHARSET', 'utf8'),
-            'prefix' => '',
-            'prefix_indexes' => true,
-            'trust_server_certificate' => env('SQLSRV_TGU_TRUST_SERVER_CERTIFICATE', true),
+    'sqlsrv_tgu' => [
+        'driver' => 'sqlsrv',
+        'host' => env('SQLSRV_TGU_HOST', 'localhost'),
+        'port' => env('SQLSRV_TGU_PORT', '1433'),
+        'database' => env('SQLSRV_TGU_DATABASE', 'forge'),
+        'username' => env('SQLSRV_TGU_USERNAME', 'forge'),
+        'password' => env('SQLSRV_TGU_PASSWORD', ''),
+        'charset' => env('DB_CHARSET', 'utf8'),
+        'prefix' => '',
+        'prefix_indexes' => true,
+        'options' => [
+            'TrustServerCertificate' => env('SQLSRV_TGU_TRUST_SERVER_CERTIFICATE', true),
+            'Encrypt' => env('SQLSRV_TGU_ENCRYPT', 'no'),
         ],
+    ],
 
         'mysql_hr' => [
             'driver' => 'mysql',

@@ -39,6 +39,7 @@ return new class extends Migration
             $table->decimal('net_value', 18, 2)->default(0);
 
             $table->timestampTz('last_updated_at')->nullable()->index();
+            $table->boolean('is_unique')->nullable();
             $table->softDeletes();
             $table->timestamps();
         });

@@ -25,7 +25,7 @@ class SalesInvoiceHeadResource extends Resource
     protected static ?string $modelLabel = 'Sales Invoice Head';
     protected static string | UnitEnum | null $navigationGroup = 'Import';
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedDocumentText;
-
+    protected static ?int $navigationSort = 0;
     public static function form(Schema $schema): Schema
     {
         return SalesInvoiceHeadForm::configure($schema);

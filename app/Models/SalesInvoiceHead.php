@@ -69,6 +69,9 @@ class SalesInvoiceHead extends Model
         'invoice_discrepancy' => 'decimal:2',
         'promotional_discount' => 'decimal:2',
         'net_value' => 'decimal:2',
+        'is_retailer_valid' => 'boolean',
+        'is_terms_valid' => 'boolean',
+        'is_invoice_unique' => 'boolean',
     ];
 
     public function details()
