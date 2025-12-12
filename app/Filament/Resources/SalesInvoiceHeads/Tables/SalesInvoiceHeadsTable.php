@@ -461,21 +461,6 @@ class SalesInvoiceHeadsTable
                         $livewire->dispatch('refreshStats');
                     }),
 
-                // Import dari CSV (bisa dibuat dari Excel)
-                ImportAction::make()
-                    ->label('Import CSV')
-                    ->icon('heroicon-o-arrow-up-tray')
-                    ->color('primary')
-                    ->importer(SalesInvoiceHeadImporter::class)
-                    ->options(fn () => ['user_id' => auth()->id()]),
-
-                // Export ke CSV / XLSX
-                ExportAction::make()
-                    ->label('Export')
-                    ->icon('heroicon-o-arrow-down-tray')
-                    ->color('success')
-                    ->exporter(SalesInvoiceHeadExporter::class),
-
                 Action::make('sendAllPending')
                     ->label('Kirim Semua Pending')
                     ->icon('heroicon-o-paper-airplane')
@@ -529,7 +514,22 @@ class SalesInvoiceHeadsTable
                             })
                             ->searchable()
                             ->placeholder('Biarkan kosong untuk auto-detect'),
-                    ]),
+                        ]),
+                    
+                // Import dari CSV (bisa dibuat dari Excel)
+                ImportAction::make()
+                    ->label('Import CSV')
+                    ->icon('heroicon-o-arrow-up-tray')
+                    ->color('primary')
+                    ->importer(SalesInvoiceHeadImporter::class)
+                    ->options(fn () => ['user_id' => auth()->id()]),
+
+                // Export ke CSV / XLSX
+                ExportAction::make()
+                    ->label('Export')
+                    ->icon('heroicon-o-arrow-down-tray')
+                    ->color('success')
+                    ->exporter(SalesInvoiceHeadExporter::class),
 
                 
             ])

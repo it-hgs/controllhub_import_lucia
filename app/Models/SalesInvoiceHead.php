@@ -4,10 +4,11 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Eloquent\Prunable;
 
 class SalesInvoiceHead extends Model
 {
-    use SoftDeletes;
+    use SoftDeletes, Prunable;
 
     protected $table = 'sales_invoice_heads';
 
@@ -90,5 +91,15 @@ class SalesInvoiceHead extends Model
                 $head->details()->forceDelete();
             }
         });
+    }
+
+    /**
+     * Get the prunable model query.
+     */
+    public function prunable()
+    {
+        return static::withTrashed()
+            ->where('upload_status', 'sent')
+            ->where('uploaded_at', '<=', now()->subMonth());
     }
 }

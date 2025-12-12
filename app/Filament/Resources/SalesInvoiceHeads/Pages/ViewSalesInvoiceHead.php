@@ -13,6 +13,10 @@ class ViewSalesInvoiceHead extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            \Filament\Actions\Action::make('back')
+                ->label('Kembali')
+                ->color('gray')
+                ->url(fn () => SalesInvoiceHeadResource::getUrl('index')),
             EditAction::make(),
         ];
     }
