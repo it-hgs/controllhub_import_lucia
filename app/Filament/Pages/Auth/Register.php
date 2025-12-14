@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 use Filament\Notifications\Notification;
+use Illuminate\Auth\Events\Registered;
 
 class Register extends BaseRegister
 {
@@ -86,5 +87,16 @@ class Register extends BaseRegister
         $data['name'] = $employee->Emp_Name;
 
         return $data;
+    }
+
+    public function handleRegistration(array $data): \Illuminate\Database\Eloquent\Model
+    {
+        $user = parent::handleRegistration($data);
+
+        $user->assignRole('Pegawai');
+
+        event(new Registered($user));
+
+        return $user;
     }
 }

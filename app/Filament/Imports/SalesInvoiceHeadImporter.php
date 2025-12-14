@@ -107,9 +107,13 @@ class SalesInvoiceHeadImporter extends Importer
      */
     public function resolveRecord(): SalesInvoiceHead
     {
-        $head = SalesInvoiceHead::firstOrNew([
+        $head = SalesInvoiceHead::withTrashed()->firstOrNew([
             'invoice_number' => $this->data['invoice_number'] ?? null,
         ]);
+
+        if ($head->trashed()) {
+            $head->restore();
+        }
 
         // Force set user_id here as well
         $userId = $this->options['user_id'] ?? auth()->id();
@@ -137,13 +141,18 @@ class SalesInvoiceHeadImporter extends Importer
 
         // cek retailer_code
         if (! empty($data['retailer_code'])) {
-            $exists = DB::connection('sqlsrv_tgu')
-                ->table('tgu_ms_retailer')
-                ->where('code', $data['retailer_code'])
-                ->exists();
+            try {
+                $exists = DB::connection('sqlsrv_tgu')
+                    ->table('tgu_ms_retailer')
+                    ->where('code', $data['retailer_code'])
+                    ->exists();
 
-            if (! $exists) {
-                $data['upload_message'] = "Retailer code {$data['retailer_code']} tidak ditemukan di SQL Server.";
+                if (! $exists) {
+                    $data['upload_message'] = "Retailer code {$data['retailer_code']} tidak ditemukan di SQL Server.";
+                }
+            } catch (\Throwable $e) {
+                // If SQL Server is down, don't crash the import, just log warning
+                $data['upload_message'] = "Warning: Gagal cek Retailer ke SQL Server (" . $e->getMessage() . ")";
             }
         }
 

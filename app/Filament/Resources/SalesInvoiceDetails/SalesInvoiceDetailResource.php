@@ -51,9 +51,9 @@ class SalesInvoiceDetailResource extends Resource
     {
         return [
             'index' => ListSalesInvoiceDetails::route('/'),
-            'create' => CreateSalesInvoiceDetail::route('/create'),
+            // 'create' => CreateSalesInvoiceDetail::route('/create'),
             'view' => ViewSalesInvoiceDetail::route('/{record}'),
-            'edit' => EditSalesInvoiceDetail::route('/{record}/edit'),
+            // 'edit' => EditSalesInvoiceDetail::route('/{record}/edit'),
         ];
     }
 }

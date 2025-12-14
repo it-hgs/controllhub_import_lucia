@@ -5,10 +5,32 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Prunable;
+use Spatie\Activitylog\Traits\LogsActivity;
+use Spatie\Activitylog\LogOptions;
+use Spatie\Activitylog\Contracts\Activity;
 
 class SalesInvoiceHead extends Model
 {
-    use SoftDeletes, Prunable;
+    use SoftDeletes, Prunable, LogsActivity;
+
+    public function getActivitylogOptions(): LogOptions
+    {
+        return LogOptions::defaults()
+            ->logFillable()
+            ->logOnlyDirty()
+            ->logExcept(['last_updated_at']) // Exclude noisy internal timestamp updates
+            ->useLogName('sales_invoice_head');
+    }
+
+    public function tapActivity(Activity $activity, string $eventName): void
+    {
+        $props = $activity->properties->toArray();
+        $props = array_merge($props, [
+            'ip'         => request()->ip(),
+            'user_agent' => request()->userAgent(),
+        ]);
+        $activity->properties = collect($props);
+    }
 
     protected $table = 'sales_invoice_heads';
 

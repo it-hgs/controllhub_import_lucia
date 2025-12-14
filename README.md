@@ -9,9 +9,8 @@ Sistem ini dibangun menggunakan **Laravel Filament** untuk mengelola dan menyink
 -   **SalesInvoiceHeadResource**: Mengelola header invoice.
     -   **Tables**: `SalesInvoiceHeadsTable` (Menampilkan daftar invoice, status upload, dan aksi).
     -   **Actions**:
-        -   `ImportAction`: Upload file Excel/CSV.
-        -   `CheckStoreData`: Validasi kode toko dengan master data SQL Server.
-        -   `CheckTerms`: Validasi terms pembayaran.
+        -   `ImportAction`: Upload file Excel/CSV (Support Restore Soft Delete).
+        -   `verifyAll` (Verifikasi & Validasi Data): Aksi tunggal untuk pengecekan komprehensif.
         -   `SendOne`: Kirim satu invoice ke RCM.
         -   `SendSelected` (Bulk): Kirim banyak invoice terpilih.
         -   `SendAllPending`: Kirim semua invoice yang statusnya pending.
@@ -28,13 +27,50 @@ Sistem ini dibangun menggunakan **Laravel Filament** untuk mengelola dan menyink
 ### 3. Models
 
 -   **Local (MySQL)**:
-    -   `SalesInvoiceHead`: Data header invoice (staging).
-    -   `SalesInvoiceDetail`: Data detail invoice (staging).
+    -   `SalesInvoiceHead`: Data header invoice (staging). Menggunakan `SoftDeletes` dan `Prunable`.
+    -   `SalesInvoiceDetail`: Data detail invoice (staging). Menggunakan `SoftDeletes` dan `LogsActivity`.
+    -   `ActivityLog`: Mencatat audit trail sistem.
 -   **External (SQL Server / MySQL HR)**:
     -   `MsCabang` (`mysql_hr`): Master data cabang untuk lookup `rec_comcode` & `rec_areacode`.
-    -   `Retailer` (`sqlsrv_tgu`): Master data toko untuk validasi.
+    -   `Retailer` (`sqlsrv_tgu`): Master data toko (`tgu_ms_retailer`) untuk validasi.
     -   `SqlServerSalesInvoiceHead` (`sqlsrv_tgu`): Tabel tujuan header di SQL Server.
     -   `SqlServerSalesInvoiceDetail` (`sqlsrv_tgu`): Tabel tujuan detail di SQL Server.
+
+---
+
+## � Alur Kerja Sistem (Backend Workflows)
+
+### 1. Mekanisme Import & Soft Deletes
+
+Saat user melakukan import CSV, sistem bekerja dengan logika cerdas:
+
+-   **Data Baru**: Disimpan sebagai record baru.
+-   **Data Duplikat (Soft Deleted)**: Jika nomor invoice pernah dihapus sebelumnya (ada di tong sampah/soft delete), sistem akan **me-restore** data tersebut dan mengupdatenya dengan data CSV terbaru. Ini mencegah error duplikasi database.
+-   **Progress Bar**: Proses import dipantau secara real-time menggunakan widget progress bar di halaman list.
+
+### 2. Mekanisme Verifikasi Terpusat
+
+Validasi dilakukan melalui satu tombol **"Verifikasi & Validasi Data"** yang menjalankan 4 pengecekan berurutan:
+
+1.  **Integrity Check**: Memastikan Invoice Head memiliki detail barang.
+2.  **Retailer Check**: Validasi `retailer_code` terhadap tabel `tgu_ms_retailer` di SQL Server.
+3.  **Terms Check**: Memastikan TOP (Terms of Payment) sesuai tipe toko (Cash/Credit) dari master data.
+4.  **Unique Check**: Memastikan invoice belum pernah terdaftar di SQL Server RCM sebelumnya.
+
+_Hasil verifikasi dikirim melalui notifikasi terpisah per kategori error untuk memudahkan pembacaan._
+
+### 3. Data Cleanup (Pruning)
+
+Untuk menjaga database tetap ringan:
+
+-   Invoice yang sudah berstatus `sent` (terkirim) dan berusia lebih dari 1 bulan akan **dihapus otomatis** (Pruning) oleh sistem scheduler harian.
+
+### 4. Audit Logging
+
+Setiap aktivitas penting dicatat di fitur **Semua Log Sistem**:
+
+-   **Login/Logout**: Mencatat siapa dan kapan login.
+-   **Data Changes**: Setiap perubahan (Create/Update/Delete) pada Invoice dicatat lengkap dengan _Old Value_ vs _New Value_, IP Address, dan User Agent pelakunya.
 
 ---
 
@@ -48,74 +84,31 @@ Menyimpan data header invoice sementara sebelum dikirim.
 -   `site_code`: Kode lokasi (dari Excel).
 -   `retailer_code`: Kode toko.
 -   `upload_status`: `pending`, `sent`, `failed`.
--   `is_retailer_valid`: Status validasi toko (1=Valid, 0=Invalid).
--   `is_terms_valid`: Status validasi terms (1=Valid, 0=Invalid).
-
-### `sales_invoice_details` (Staging)
-
-Menyimpan detail item per invoice.
-
--   `invoice_number`: Foreign Key ke Head.
--   `discount_percentage`: Diskon dalam format string (contoh: "2.5+1").
+-   `is_retailer_valid`: Status validasi toko (Boolean).
+-   `is_terms_valid`: Status validasi terms (Boolean).
+-   `is_invoice_unique`: Status unik di RCM (Boolean).
 
 ---
 
-## 🚀 Fitur Utama
-
-1.  **Import Excel/CSV**: Upload data invoice massal dengan mudah.
-2.  **Validasi Data**:
-    -   **Cek Toko**: Memastikan kode toko ada di master data SQL Server.
-    -   **Cek Terms**: Memastikan terms pembayaran sesuai dengan tipe toko (Cash/Credit).
-3.  **Sinkronisasi ke RCM**:
-    -   **Dynamic Branch Selection**: User memilih cabang saat mengirim data. Pilihan ini menentukan `rec_comcode` dan `rec_areacode` di SQL Server.
-    -   **Pre-Sync Validation**: Mencegah pengiriman jika data toko atau terms belum valid.
-    -   **Error Handling**: Jika gagal, status berubah jadi `failed` dan pesan error tersimpan.
-4.  **Notifikasi Database**: Riwayat aksi (Import, Check, Sync) tersimpan di pusat notifikasi (ikon lonceng).
-5.  **Preserve Data**: Invoice yang sudah terkirim (`sent`) tidak dihapus, tapi disembunyikan dari tabel utama agar rapi.
-
----
-
-## 📖 Cara Pemakaian
+## 📖 Cara Pemakaian Terbaru
 
 ### 1. Import Data
 
-1.  Klik tombol **Import CSV** di atas tabel.
-2.  Upload file Excel/CSV yang berisi data invoice.
-3.  Tunggu proses import selesai (muncul notifikasi).
+1.  Klik **Import CSV** -> Upload file.
+2.  Pantau Progress Bar hingga "Import Selesai" (Hijau).
 
-### 2. Validasi Data (Wajib)
+### 2. Verifikasi Data (Wajib)
 
-Sebelum mengirim, data harus divalidasi:
-
-1.  Klik **Check Data Toko**. Sistem akan mengecek kode toko ke server pusat.
-2.  Klik **Check Terms**. Sistem akan memverifikasi kesesuaian terms pembayaran.
-3.  Pastikan kolom **Status Toko** dan **Status Terms** berubah menjadi **Valid** (Hijau).
+1.  Klik tombol **Verifikasi & Validasi Data**.
+2.  Konfirmasi pada modal popup.
+3.  Tunggu notifikasi hasil. Jika ada error (misal: Toko Tidak Valid), perbaiki data atau hubungi sales terkait.
+4.  Pastikan kolom status (Toko, Terms, Unique) sudah **Valid** (Hijau/Centang).
 
 ### 3. Kirim ke Server (Sync)
 
-Anda bisa mengirim data dengan 3 cara. Semua cara akan memunculkan popup **Pilih Cabang / Area**:
-
--   **Kirim Satu per Satu**:
-
-    -   Klik tombol panah (⬆️) di baris invoice yang ingin dikirim.
-    -   Pilih Cabang, lalu konfirmasi.
-
--   **Kirim Massal (Bulk)**:
-
-    -   Centang beberapa invoice di sebelah kiri tabel.
-    -   Klik menu **Tindakan** (Bulk Actions) -> **Kirim yang dipilih ke RCM**.
-    -   Pilih Cabang, lalu konfirmasi.
-
--   **Kirim Semua Pending**:
-    -   Klik tombol **Kirim Semua Pending** (warna oranye) di bagian atas tabel.
-    -   Pilih Cabang, lalu konfirmasi.
-    -   Sistem akan mengirim semua invoice yang statusnya masih `pending` atau `failed`.
-
-### 4. Monitoring
-
--   **Sukses**: Invoice hilang dari tabel (karena status jadi `sent`).
--   **Gagal**: Invoice tetap di tabel, status jadi `failed` (merah). Cek pesan error untuk perbaikan.
--   **Riwayat**: Klik ikon lonceng di pojok kanan atas untuk melihat riwayat proses.
+1.  Klik **Kirim Semua Pending** untuk mengirim seluruh data valid.
+2.  Pilih Cabang tujuan.
+3.  Data sukses akan statusnya berubah menjadi `sent` dan hilang dari view default.
 
 ---
 

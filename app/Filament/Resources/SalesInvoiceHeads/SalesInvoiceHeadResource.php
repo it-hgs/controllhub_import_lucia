@@ -52,9 +52,9 @@ class SalesInvoiceHeadResource extends Resource
     {
         return [
             'index' => ListSalesInvoiceHeads::route('/'),
-            'create' => CreateSalesInvoiceHead::route('/create'),
+            // 'create' => CreateSalesInvoiceHead::route('/create'),
             'view' => ViewSalesInvoiceHead::route('/{record}'),
-            'edit' => EditSalesInvoiceHead::route('/{record}/edit'),
+            // 'edit' => EditSalesInvoiceHead::route('/{record}/edit'),
         ];
     }
 }

@@ -4,10 +4,32 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Spatie\Activitylog\Traits\LogsActivity;
+use Spatie\Activitylog\LogOptions;
+use Spatie\Activitylog\Contracts\Activity;
 
 class SalesInvoiceDetail extends Model
 {
-    use SoftDeletes;
+    use SoftDeletes, LogsActivity;
+
+    public function getActivitylogOptions(): LogOptions
+    {
+        return LogOptions::defaults()
+            ->logFillable()
+            ->logOnlyDirty()
+            ->logExcept(['last_updated_at'])
+            ->useLogName('sales_invoice_detail');
+    }
+
+    public function tapActivity(Activity $activity, string $eventName): void
+    {
+        $props = $activity->properties->toArray();
+        $props = array_merge($props, [
+            'ip'         => request()->ip(),
+            'user_agent' => request()->userAgent(),
+        ]);
+        $activity->properties = collect($props);
+    }
 
 
     protected $table = 'sales_invoice_details';

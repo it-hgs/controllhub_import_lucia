@@ -30,6 +30,8 @@ class SalesInvoiceHeadsTable
     {
         return $table
             ->poll('5s')
+            ->defaultPaginationPageOption(100)
+            ->paginated([10, 25, 50, 100])
             ->modifyQueryUsing(fn ($query) => $query->where('user_id', auth()->id())->where('upload_status', '!=', 'sent')->withCount('details')->orderBy('is_invoice_unique', 'asc')->orderBy('is_retailer_valid', 'asc')->orderBy('is_terms_valid', 'asc'))
             ->columns([
                 TextColumn::make('invoice_number')
@@ -216,249 +218,188 @@ class SalesInvoiceHeadsTable
 
 
 
-                Action::make('checkIntegrity')
-                    ->label('Check Integrity')
+                Action::make('verifyAll')
+                    ->label('Verifikasi & Validasi Data')
                     ->icon('heroicon-o-shield-check')
-                    ->color('primary')
-                    ->action(function (\Livewire\Component $livewire) {
-                        $pendingHeads = SalesInvoiceHead::where('user_id', auth()->id())
-                            ->where('upload_status', 'pending')
-                            ->doesntHave('details')
-                            ->get();
-
-                        if ($pendingHeads->isEmpty()) {
-                            Notification::make()
-                                ->title('Integrity Check Passed')
-                                ->body('Semua invoice pending memiliki details.')
-                                ->success()
-                                ->send()
-                                ->sendToDatabase(auth()->user());
-                        } else {
-                            Notification::make()
-                                ->title('Integrity Check Failed')
-                                ->body('Ditemukan invoice tanpa details: ' . $pendingHeads->pluck('invoice_number')->implode(', '))
-                                ->danger()
-                                ->persistent()
-                                ->send()
-                                ->sendToDatabase(auth()->user());
-                        }
-
-                        $livewire->dispatch('refreshStats');
-                    }),
-
-                Action::make('checkStoreData')
-                    ->label('Check Data Toko')
-                    ->icon('heroicon-o-check-circle')
-                    ->color('warning')
-                    ->action(function (\Livewire\Component $livewire) {
-                        $retailerCodes = SalesInvoiceHead::where('user_id', auth()->id())
-                            ->where('upload_status', 'pending')
-                            ->distinct()
-                            ->pluck('retailer_code')
-                            ->filter();
-                        
-                        if ($retailerCodes->isEmpty()) {
-                             Notification::make()
-                                ->title('Tidak ada data pending atau kode toko kosong')
-                                ->warning()
-                                ->send();
-                            return;
-                        }
-
-                        // Check against RCM Retailer
-                        try {
-                            $existingRetailers = Retailer::whereIn('code', $retailerCodes)->pluck('code')->toArray();
-                        } catch (\Throwable $e) {
-                             Notification::make()
-                                ->title('Gagal koneksi ke RCM')
-                                ->body($e->getMessage())
-                                ->danger()
-                                ->send();
-                            return;
-                        }
-
-                        $missingRetailers = $retailerCodes->diff($existingRetailers);
-
-                        // Update validity in DB
-                        SalesInvoiceHead::where('user_id', auth()->id())
-                            ->whereIn('retailer_code', $existingRetailers)
-                            ->where('upload_status', 'pending')
-                            ->update(['is_retailer_valid' => true]);
-
-                        if ($missingRetailers->isNotEmpty()) {
-                            SalesInvoiceHead::where('user_id', auth()->id())
-                                ->whereIn('retailer_code', $missingRetailers)
-                                ->where('upload_status', 'pending')
-                                ->update([
-                                    'is_retailer_valid' => false,
-                                    'is_terms_valid'    => false, // Also invalidate terms if retailer is missing
-                                ]);
-                        }
-
-                        if ($missingRetailers->isEmpty()) {
-                            Notification::make()
-                                ->title('Semua data toko valid')
-                                ->success()
-                                ->send()
-                                ->sendToDatabase(auth()->user());
-                        } else {
-                            Notification::make()
-                                ->title('Data toko tidak ditemukan di RCM')
-                                ->body('Kode toko: ' . $missingRetailers->implode(', '))
-                                ->danger()
-                                ->persistent()
-                                ->send()
-                                ->sendToDatabase(auth()->user());
-                        }
-
-                        $livewire->dispatch('refreshStats');
-                    }),
-
-                Action::make('checkTerms')
-                    ->label('Check Terms')
-                    ->icon('heroicon-o-document-check')
                     ->color('info')
+                    ->requiresConfirmation()
+                    ->modalHeading('Mulai Verifikasi Data?')
+                    ->modalDescription('Proses ini akan mengecek Integritas, Validitas Toko, Terms, dan Duplikasi data. Pastikan koneksi internet stabil.')
+                    ->modalSubmitActionLabel('Ya, Verifikasi Sekarang')
                     ->action(function (\Livewire\Component $livewire) {
-                        $pendingInvoices = SalesInvoiceHead::where('user_id', auth()->id())
+                        $userId = auth()->id();
+                        $pending = SalesInvoiceHead::where('user_id', $userId)
                             ->where('upload_status', 'pending')
                             ->get();
 
-                        if ($pendingInvoices->isEmpty()) {
-                            Notification::make()
-                                ->title('Tidak ada data pending')
-                                ->warning()
-                                ->send();
+                        if ($pending->isEmpty()) {
+                            Notification::make()->title('Tidak ada invoice pending')->warning()->send();
                             return;
                         }
 
-                        $retailerCodes = $pendingInvoices->pluck('retailer_code')->unique()->filter();
+                        $errors = [
+                            'integrity' => [],
+                            'retailer' => [],
+                            'terms' => [],
+                            'duplicate' => [],
+                        ];
 
+                        // 1. Integrity Check (Has Details?)
+                        $errors['integrity'] = SalesInvoiceHead::whereIn('id', $pending->pluck('id'))
+                            ->doesntHave('details')
+                            ->pluck('invoice_number')
+                            ->toArray();
+                        
+                        // 2 & 3. Check Retailer & Terms
+                        $retailerCodes = $pending->pluck('retailer_code')->unique()->filter();
+                        
                         try {
-                            $retailers = Retailer::whereIn('code', $retailerCodes)->get()->keyBy('code');
+                            $rcmRetailers = Retailer::whereIn('code', $retailerCodes)->get()->keyBy('code');
                         } catch (\Throwable $e) {
-                            Notification::make()
-                                ->title('Gagal koneksi ke RCM')
-                                ->body($e->getMessage())
-                                ->danger()
-                                ->send();
+                            Notification::make()->title('Gagal connect RCM (Retailer)')->body($e->getMessage())->danger()->send();
                             return;
                         }
 
-                        $invalidCount = 0;
-
-                        foreach ($pendingInvoices as $invoice) {
-                            $retailer = $retailers->get($invoice->retailer_code);
+                        foreach ($pending as $inv) {
+                            $retailer = $rcmRetailers->get($inv->retailer_code);
                             
-                            if (!$retailer) {
-                                // If retailer not found, mark terms as invalid too
-                                $invoice->update(['is_terms_valid' => false]);
-                                $invalidCount++;
-                                continue; 
-                            }
-
-                            $attr = trim((string) $retailer->sales_attribute);
-                            $normalizedAttr = strtolower($attr);
-                            $terms = $invoice->terms;
-                            $isValid = false;
-
-                            // Rule: Cash/Tunai/0 -> Terms 0
-                            // Credit/Kredit/Tempo/1-12 -> Terms != 0
-                            if (in_array($normalizedAttr, ['cash', 'tunai', '0'])) {
-                                $isValid = ($terms == 0);
-                            } elseif (in_array($normalizedAttr, ['credit', 'kredit', 'tempo']) || in_array($normalizedAttr, array_map('strval', range(1, 12)))) {
-                                $isValid = ($terms != 0);
+                            // Check Retailer
+                            if (! $retailer) {
+                                $inv->update([
+                                    'is_retailer_valid' => false,
+                                    'is_terms_valid' => false
+                                ]);
+                                $errors['retailer'][] = $inv->retailer_code;
+                                continue;
                             } else {
-                                // Unknown attribute
-                                $isValid = false; 
+                                $inv->update(['is_retailer_valid' => true]);
                             }
 
-                            $invoice->update(['is_terms_valid' => $isValid]);
+                            // Check Terms
+                            $attr = strtolower(trim((string) $retailer->sales_attribute));
+                            $isValidTerms = false;
+                            
+                            if (in_array($attr, ['cash', 'tunai', '0'])) {
+                                $isValidTerms = ($inv->terms == 0);
+                            } elseif (in_array($attr, ['credit', 'kredit', 'tempo']) || in_array($attr, array_map('strval', range(1, 12)))) {
+                                $isValidTerms = ($inv->terms != 0);
+                            } else {
+                                // Default safe logic if unknown attribute, maybe consider invalid?
+                                // For now maintaining previous logic: invalid if unknown
+                                $isValidTerms = false;
+                            }
 
-                            if (!$isValid) {
-                                $invalidCount++;
+                            $inv->update(['is_terms_valid' => $isValidTerms]);
+                            if (! $isValidTerms) {
+                                $errors['terms'][] = "{$inv->invoice_number} ({$inv->terms})";
                             }
                         }
 
-                        if ($invalidCount === 0) {
-                            Notification::make()
-                                ->title('Semua Terms Valid')
-                                ->success()
-                                ->send()
-                                ->sendToDatabase(auth()->user());
-                        } else {
-                            Notification::make()
-                                ->title("Ditemukan {$invalidCount} invoice dengan Terms tidak valid")
-                                ->warning()
-                                ->send()
-                                ->sendToDatabase(auth()->user());
-                        }
-
-                        $livewire->dispatch('refreshStats');
-                    }),
-
-                Action::make('checkInvoiceExists')
-                    ->label('Check Invoice di RCM')
-                    ->icon('heroicon-o-magnifying-glass-circle')
-                    ->color('danger')
-                    ->action(function (\Livewire\Component $livewire) {
-                        $pendingInvoices = SalesInvoiceHead::where('user_id', auth()->id())
-                            ->where('upload_status', 'pending')
-                            ->get();
-
-                        if ($pendingInvoices->isEmpty()) {
-                            Notification::make()
-                                ->title('Tidak ada data pending')
-                                ->warning()
-                                ->send();
-                            return;
-                        }
-
-                        $invoiceNumbers = $pendingInvoices->pluck('invoice_number')->unique()->filter();
-
+                        // 4. Check Invoice Exists in RCM
+                        $invoiceNumbers = $pending->pluck('invoice_number')->unique()->filter();
                         try {
-                            $existingInvoices = \App\Models\SqlServer\SqlServerSalesInvoiceHead::whereIn('invoice_number', $invoiceNumbers)
+                            $existingInRcm = \App\Models\SqlServer\SqlServerSalesInvoiceHead::whereIn('invoice_number', $invoiceNumbers)
                                 ->pluck('invoice_number')
                                 ->toArray();
                         } catch (\Throwable $e) {
+                             Notification::make()->title('Gagal connect RCM (Invoice)')->danger()->send();
+                             return;
+                        }
+
+                        // Reset all to unique first
+                        SalesInvoiceHead::whereIn('id', $pending->pluck('id'))->update(['is_invoice_unique' => true]);
+
+                        if (! empty($existingInRcm)) {
+                            SalesInvoiceHead::where('user_id', $userId)
+                                ->whereIn('invoice_number', $existingInRcm)
+                                ->update(['is_invoice_unique' => false]);
+                            $errors['duplicate'] = $existingInRcm;
+                        }
+
+                        $livewire->dispatch('refreshStats');
+                        
+                        $hasErrors = false;
+
+                        // 1. Integrity Notification
+                        if (!empty($errors['integrity'])) {
+                            $hasErrors = true;
+                            $count = count($errors['integrity']);
+                            $list = implode(', ', array_slice($errors['integrity'], 0, 5));
+                            if ($count > 5) $list .= ", +".($count-5)." more";
+                            
                             Notification::make()
-                                ->title('Gagal koneksi ke RCM')
-                                ->body($e->getMessage())
+                                ->title("❌ Integrity Check Failed ({$count})")
+                                ->body("Invoice tanpa detail:\n{$list}")
                                 ->danger()
-                                ->send();
-                            return;
+                                ->duration(6000)
+                                ->send()
+                                ->sendToDatabase(auth()->user());
                         }
 
-                        // Update status in DB
-                        SalesInvoiceHead::where('user_id', auth()->id())
-                            ->whereIn('invoice_number', $invoiceNumbers)
-                            ->where('upload_status', 'pending')
-                            ->update(['is_invoice_unique' => true]); // Default to true
+                        // 2. Retailer Notification
+                        if (!empty($errors['retailer'])) {
+                            $hasErrors = true;
+                            $uniqueRetailers = array_unique($errors['retailer']);
+                            $count = count($uniqueRetailers);
+                            $list = implode(', ', array_slice($uniqueRetailers, 0, 5));
+                            if ($count > 5) $list .= ", +".($count-5)." more";
 
-                        if (!empty($existingInvoices)) {
-                            SalesInvoiceHead::where('user_id', auth()->id())
-                                ->whereIn('invoice_number', $existingInvoices)
-                                ->where('upload_status', 'pending')
-                                ->update(['is_invoice_unique' => false]); // Mark duplicates as false
-                        }
-
-                        if (empty($existingInvoices)) {
                             Notification::make()
-                                ->title('Semua Invoice Aman')
-                                ->body('Belum ada invoice yang terdaftar di RCM.')
+                                ->title("❌ Toko Tidak Valid ({$count})")
+                                ->body("Kode toko tidak ditemukan di RCM:\n{$list}")
+                                ->danger()
+                                ->duration(6000)
+                                ->send()
+                                ->sendToDatabase(auth()->user());
+                        }
+
+                        // 3. Terms Notification
+                        if (!empty($errors['terms'])) {
+                            $hasErrors = true;
+                            $count = count($errors['terms']);
+                            $list = implode(', ', array_slice($errors['terms'], 0, 5));
+                            if ($count > 5) $list .= ", +".($count-5)." more";
+
+                            Notification::make()
+                                ->title("⚠️ Terms Invalid ({$count})")
+                                ->body("Terms tidak sesuai tipe toko:\n{$list}")
+                                ->warning()
+                                ->duration(6000)
+                                ->send()
+                                ->sendToDatabase(auth()->user());
+                        }
+
+                        // 4. Duplicate Notification
+                        if (!empty($errors['duplicate'])) {
+                            $hasErrors = true;
+                            $count = count($errors['duplicate']);
+                            $list = implode(', ', array_slice($errors['duplicate'], 0, 5));
+                            if ($count > 5) $list .= ", +".($count-5)." more";
+
+                            Notification::make()
+                                ->title("⛔ Duplikat di RCM ({$count})")
+                                ->body("Invoice sudah terdaftar di RCM:\n{$list}")
+                                ->danger()
+                                ->duration(6000)
+                                ->send()
+                                ->sendToDatabase(auth()->user());
+                        }
+
+                        if (!$hasErrors) {
+                            Notification::make()
+                                ->title('Semua Validasi Sukses!')
+                                ->body('Data siap dikirim. Integritas, Toko, Terms, dan Uniqueness aman.')
                                 ->success()
                                 ->send()
                                 ->sendToDatabase(auth()->user());
                         } else {
+                            // Optional: Global alert just to say check notifications
                             Notification::make()
-                                ->title('Ditemukan Invoice Duplikat di RCM')
-                                ->body('Invoice berikut sudah ada: ' . implode(', ', $existingInvoices))
+                                ->title('Validasi Selesai (Ditemukan Masalah)')
+                                ->body('Silakan cek daftar notifikasi untuk detail per kategori error.')
                                 ->danger()
-                                ->persistent()
-                                ->send()
-                                ->sendToDatabase(auth()->user());
+                                ->send();
                         }
-
-                        $livewire->dispatch('refreshStats');
                     }),
 
                 Action::make('sendAllPending')
@@ -535,7 +476,7 @@ class SalesInvoiceHeadsTable
             ])
             ->recordActions([
                 ViewAction::make(),
-                EditAction::make(),
+                // EditAction::make(),
                 Action::make('sendOne')
                     ->label('Kirim ke RCM')
                     ->icon('heroicon-m-arrow-up-tray')

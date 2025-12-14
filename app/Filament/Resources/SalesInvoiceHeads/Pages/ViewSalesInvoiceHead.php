@@ -17,7 +17,7 @@ class ViewSalesInvoiceHead extends ViewRecord
                 ->label('Kembali')
                 ->color('gray')
                 ->url(fn () => SalesInvoiceHeadResource::getUrl('index')),
-            EditAction::make(),
+            // EditAction::make(),
         ];
     }
 }

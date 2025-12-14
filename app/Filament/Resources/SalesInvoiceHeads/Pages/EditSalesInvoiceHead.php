@@ -15,7 +15,7 @@ class EditSalesInvoiceHead extends EditRecord
     {
         return [
             ViewAction::make(),
-            DeleteAction::make(),
+            // DeleteAction::make(),
         ];
     }
     protected function afterSave(): void

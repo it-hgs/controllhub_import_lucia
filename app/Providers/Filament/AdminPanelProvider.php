@@ -4,8 +4,7 @@ namespace App\Providers\Filament;
 
 use App\Filament\Pages\Auth\Login;
 use App\Filament\Pages\Auth\Register;
-
-
+use BezhanSalleh\FilamentShield\FilamentShieldPlugin;
 use Caresome\FilamentAuthDesigner\AuthDesignerPlugin;
 use Caresome\FilamentAuthDesigner\Enums\AuthLayout;
 use Caresome\FilamentAuthDesigner\Enums\MediaDirection;
@@ -60,6 +59,13 @@ class AdminPanelProvider extends PanelProvider
                     ->formPanelWidth('35%')
                     ->emptyPanelBackgroundImageOpacity('100%')
                     ->emptyPanelBackgroundImageUrl(asset('assets/images/accounting.jpg')),
+                FilamentShieldPlugin::make()
+                    ->navigationGroup('App Settings') 
+                    ->navigationLabel('Role & Permissions'),
+            ])
+             ->navigationGroups([
+                 'Import',
+                 'App Settings',
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
             ->widgets([
