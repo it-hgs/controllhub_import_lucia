@@ -19,7 +19,8 @@ Sistem ini dibangun menggunakan **Laravel Filament** untuk mengelola dan menyink
 ### 2. Services
 
 -   **SalesInvoiceSyncService**: Service utama untuk menangani logika sinkronisasi.
-    -   `sendOne()`: Mengirim satu invoice beserta detailnya.
+    -   `validateAndFlag()`: Melakukan validasi total (Integrity, Retailer, Terms, Unique) di backend.
+    -   `sendOne()`: Mengirim satu invoice beserta detailnya (dengan Autentikasi User & Strict Insert).
     -   `sendMany()`: Mengirim banyak invoice sekaligus.
     -   `generateOrGetInvImpCode()`: Membuat kode unik untuk sinkronisasi.
     -   `parseDiscountPercentage()`: Konversi format diskon string ("0+3+0") ke float.
@@ -38,7 +39,7 @@ Sistem ini dibangun menggunakan **Laravel Filament** untuk mengelola dan menyink
 
 ---
 
-## � Alur Kerja Sistem (Backend Workflows)
+## ⚙️ Alur Kerja Sistem (Backend Workflows)
 
 ### 1. Mekanisme Import & Soft Deletes
 
@@ -48,13 +49,23 @@ Saat user melakukan import CSV, sistem bekerja dengan logika cerdas:
 -   **Data Duplikat (Soft Deleted)**: Jika nomor invoice pernah dihapus sebelumnya (ada di tong sampah/soft delete), sistem akan **me-restore** data tersebut dan mengupdatenya dengan data CSV terbaru. Ini mencegah error duplikasi database.
 -   **Progress Bar**: Proses import dipantau secara real-time menggunakan widget progress bar di halaman list.
 
-### 2. Mekanisme Verifikasi Terpusat
+### 2. Strict Insert-Only & Data Safety (New)
 
-Validasi dilakukan melalui satu tombol **"Verifikasi & Validasi Data"** yang menjalankan 4 pengecekan berurutan:
+Sistem menerapkan kebijakan keamanan ketat untuk melindungi data historis:
+
+-   **No Update Policy**: Data yang sudah ada di SQL Server **tidak akan pernah di-update**. Sistem menggunakan pengecekan ganda (`Strict Insert`) di backend.
+-   **Double Protection**: Sebelum pengiriman, sistem melakukan validasi apakah invoice sudah ada. Jika lolos, di dalam transaksi database dilakukan pengecekan ulang. Jika invoice ditemukan, proses **dibatalkan (Throw Error)**. Ini menjamin data lama tidak tertimpa secara tidak sengaja.
+-   **Pre-Send Validation**: Validasi (Integrity, Retailer, Terms, Unique) kini dilakukan otomatis oleh **Backend Service** setiap kali pengiriman dilakukan, tidak hanya mengandalkan tombol verifikasi UI.
+
+### 3. Mekanisme Verifikasi Terpusat
+
+Validasi dilakukan melalui satu tombol **"Verifikasi & Validasi Data"** (atau otomatis saat pengiriman) yang menjalankan 4 pengecekan:
 
 1.  **Integrity Check**: Memastikan Invoice Head memiliki detail barang.
 2.  **Retailer Check**: Validasi `retailer_code` terhadap tabel `tgu_ms_retailer` di SQL Server.
-3.  **Terms Check**: Memastikan TOP (Terms of Payment) sesuai tipe toko (Cash/Credit) dari master data.
+3.  **Terms Check**:
+    -   Toko Cash -> Harus Invoice Cash (0).
+    -   Toko Credit -> Boleh Invoice Credit (>0) **ATAU** Cash (0).
 4.  **Unique Check**: Memastikan invoice belum pernah terdaftar di SQL Server RCM sebelumnya.
 
 _Hasil verifikasi dikirim melalui notifikasi terpisah per kategori error untuk memudahkan pembacaan._
