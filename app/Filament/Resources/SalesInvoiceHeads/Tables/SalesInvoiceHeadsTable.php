@@ -23,6 +23,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Support\Facades\Auth;
 
 class SalesInvoiceHeadsTable
 {
@@ -32,7 +33,7 @@ class SalesInvoiceHeadsTable
             ->poll('5s')
             ->defaultPaginationPageOption(100)
             ->paginated([10, 25, 50, 100])
-            ->modifyQueryUsing(fn ($query) => $query->where('user_id', auth()->id())->where('upload_status', '!=', 'sent')->withCount('details')->orderBy('is_invoice_unique', 'asc')->orderBy('is_retailer_valid', 'asc')->orderBy('is_terms_valid', 'asc'))
+            ->modifyQueryUsing(fn ($query) => $query->where('user_id', Auth::id())->where('upload_status', '!=', 'sent')->withCount('details')->orderBy('is_invoice_unique', 'asc')->orderBy('is_retailer_valid', 'asc')->orderBy('is_terms_valid', 'asc'))
             ->columns([
                 TextColumn::make('invoice_number')
                     ->searchable()
@@ -227,7 +228,7 @@ class SalesInvoiceHeadsTable
                     ->modalDescription('Proses ini akan mengecek Integritas, Validitas Toko, Terms, dan Duplikasi data. Pastikan koneksi internet stabil.')
                     ->modalSubmitActionLabel('Ya, Verifikasi Sekarang')
                     ->action(function (\Livewire\Component $livewire) {
-                        $userId = auth()->id();
+                        $userId = Auth::id();
                         $pending = SalesInvoiceHead::where('user_id', $userId)
                             ->where('upload_status', 'pending')
                             ->get();
@@ -282,7 +283,10 @@ class SalesInvoiceHeadsTable
                             if (in_array($attr, ['cash', 'tunai', '0'])) {
                                 $isValidTerms = ($inv->terms == 0);
                             } elseif (in_array($attr, ['credit', 'kredit', 'tempo']) || in_array($attr, array_map('strval', range(1, 12)))) {
-                                $isValidTerms = ($inv->terms != 0);
+                                // Modified Logic: 
+                                // Jika toko Credit, boleh kirim Invoice Credit (terms > 0) ATAU Cash (terms == 0).
+                                // Jadi intinya selalu valid asalkan tidak aneh-aneh (validasi terms angka dsb sudah di hulu).
+                                $isValidTerms = true; 
                             } else {
                                 // Default safe logic if unknown attribute, maybe consider invalid?
                                 // For now maintaining previous logic: invalid if unknown
@@ -333,7 +337,7 @@ class SalesInvoiceHeadsTable
                                 ->danger()
                                 ->duration(6000)
                                 ->send()
-                                ->sendToDatabase(auth()->user());
+                                ->sendToDatabase(Auth::user());
                         }
 
                         // 2. Retailer Notification
@@ -350,7 +354,7 @@ class SalesInvoiceHeadsTable
                                 ->danger()
                                 ->duration(6000)
                                 ->send()
-                                ->sendToDatabase(auth()->user());
+                                ->sendToDatabase(Auth::user());
                         }
 
                         // 3. Terms Notification
@@ -366,7 +370,7 @@ class SalesInvoiceHeadsTable
                                 ->warning()
                                 ->duration(6000)
                                 ->send()
-                                ->sendToDatabase(auth()->user());
+                                ->sendToDatabase(Auth::user());
                         }
 
                         // 4. Duplicate Notification
@@ -382,7 +386,7 @@ class SalesInvoiceHeadsTable
                                 ->danger()
                                 ->duration(6000)
                                 ->send()
-                                ->sendToDatabase(auth()->user());
+                                ->sendToDatabase(Auth::user());
                         }
 
                         if (!$hasErrors) {
@@ -391,7 +395,7 @@ class SalesInvoiceHeadsTable
                                 ->body('Data siap dikirim. Integritas, Toko, Terms, dan Uniqueness aman.')
                                 ->success()
                                 ->send()
-                                ->sendToDatabase(auth()->user());
+                                ->sendToDatabase(Auth::user());
                         } else {
                             // Optional: Global alert just to say check notifications
                             Notification::make()
@@ -412,7 +416,7 @@ class SalesInvoiceHeadsTable
                         $service = app(SalesInvoiceSyncService::class);
 
                         // Ambil semua yang pending milik user ini
-                        $pendingHeads = \App\Models\SalesInvoiceHead::where('user_id', auth()->id())
+                        $pendingHeads = \App\Models\SalesInvoiceHead::where('user_id', Auth::id())
                             ->where('upload_status', '!=', 'sent')
                             ->has('details')
                             ->get();
@@ -422,7 +426,7 @@ class SalesInvoiceHeadsTable
                                 ->title('Tidak ada invoice pending')
                                 ->warning()
                                 ->send()
-                                ->sendToDatabase(auth()->user());
+                                ->sendToDatabase(Auth::user());
                             return;
                         }
 
@@ -435,7 +439,7 @@ class SalesInvoiceHeadsTable
                             ->body("Total: {$result['total']}, Berhasil: {$result['success']}, Gagal: {$result['failed']}")
                             ->success()
                             ->send()
-                            ->sendToDatabase(auth()->user());
+                            ->sendToDatabase(Auth::user());
 
                         $livewire->dispatch('refreshStats');
                     })
@@ -463,7 +467,7 @@ class SalesInvoiceHeadsTable
                     ->icon('heroicon-o-arrow-up-tray')
                     ->color('primary')
                     ->importer(SalesInvoiceHeadImporter::class)
-                    ->options(fn () => ['user_id' => auth()->id()]),
+                    ->options(fn () => ['user_id' => Auth::id()]),
 
                 // Export ke CSV / XLSX
                 ExportAction::make()
@@ -476,7 +480,7 @@ class SalesInvoiceHeadsTable
             ])
             ->recordActions([
                 ViewAction::make(),
-                // EditAction::make(),
+                EditAction::make(),
                 Action::make('sendOne')
                     ->label('Kirim ke RCM')
                     ->icon('heroicon-m-arrow-up-tray')
@@ -505,7 +509,7 @@ class SalesInvoiceHeadsTable
                             ->body($result['message'])
                             ->{$result['success'] ? 'success' : 'danger'}()
                             ->send()
-                            ->sendToDatabase(auth()->user());
+                            ->sendToDatabase(Auth::user());
 
                         $livewire->dispatch('refreshStats');
                     })
@@ -562,7 +566,7 @@ class SalesInvoiceHeadsTable
                                 ->body("Total: {$result['total']}, Berhasil: {$result['success']}, Gagal: {$result['failed']}")
                                 ->success()
                                 ->send()
-                                ->sendToDatabase(auth()->user());
+                                ->sendToDatabase(Auth::user());
 
                             $livewire->dispatch('refreshStats');
                         })
