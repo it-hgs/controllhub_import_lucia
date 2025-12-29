@@ -15,7 +15,9 @@ return new class extends Migration
             $table->bigIncrements('id');
             $table->foreignId('user_id')->nullable()->constrained('users')->nullOnDelete();
             $table->string('site_code', 50)->index();
-            $table->string('invoice_number', 100)->unique();
+            $table->string('invoice_number', 100);
+            $table->unique(['invoice_number', 'user_id']); // Composite unique constraint
+            $table->string('import_batch', 50)->nullable()->index();
             $table->string('sales_order_number', 100)->nullable()->index();
             $table->string('type', 50)->nullable();
             $table->string('van_eod_number', 100)->nullable();

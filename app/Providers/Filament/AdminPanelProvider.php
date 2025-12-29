@@ -65,6 +65,7 @@ class AdminPanelProvider extends PanelProvider
             ])
              ->navigationGroups([
                  'Import',
+                 'History',
                  'App Settings',
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')

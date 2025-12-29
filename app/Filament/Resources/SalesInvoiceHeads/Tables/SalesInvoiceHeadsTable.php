@@ -24,6 +24,7 @@ use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class SalesInvoiceHeadsTable
 {
@@ -33,7 +34,20 @@ class SalesInvoiceHeadsTable
             ->poll('5s')
             ->defaultPaginationPageOption(100)
             ->paginated([10, 25, 50, 100])
-            ->modifyQueryUsing(fn ($query) => $query->where('user_id', Auth::id())->where('upload_status', '!=', 'sent')->withCount('details')->orderBy('is_invoice_unique', 'asc')->orderBy('is_retailer_valid', 'asc')->orderBy('is_terms_valid', 'asc'))
+            ->modifyQueryUsing(fn ($query) => $query
+                ->where('user_id', Auth::id())
+                ->where('upload_status', '!=', 'sent') // Filter out sent invoices for performance
+                ->select('sales_invoice_heads.*')
+                ->selectSub(function ($subquery) {
+                    $subquery->selectRaw('COUNT(*)')
+                        ->from('sales_invoice_details')
+                        ->whereColumn('sales_invoice_details.invoice_number', 'sales_invoice_heads.invoice_number')
+                        ->whereColumn('sales_invoice_details.user_id', 'sales_invoice_heads.user_id')
+                        ->whereNull('sales_invoice_details.deleted_at');
+                }, 'details_count')
+                ->orderBy('is_invoice_unique', 'asc')
+                ->orderBy('is_retailer_valid', 'asc')
+                ->orderBy('is_terms_valid', 'asc'))
             ->columns([
                 TextColumn::make('invoice_number')
                     ->searchable()
@@ -243,11 +257,21 @@ class SalesInvoiceHeadsTable
                             'retailer' => [],
                             'terms' => [],
                             'duplicate' => [],
+                            'sku' => [],
                         ];
 
                         // 1. Integrity Check (Has Details?)
+                        // Use whereNotExists with explicit subquery because the relationship's scope
+                        // ($this->user_id) doesn't work in query context, and we need to match
+                        // BOTH invoice_number AND user_id
                         $errors['integrity'] = SalesInvoiceHead::whereIn('id', $pending->pluck('id'))
-                            ->doesntHave('details')
+                            ->whereNotExists(function ($query) {
+                                $query->select(DB::raw(1))
+                                    ->from('sales_invoice_details')
+                                    ->whereColumn('sales_invoice_details.invoice_number', 'sales_invoice_heads.invoice_number')
+                                    ->whereColumn('sales_invoice_details.user_id', 'sales_invoice_heads.user_id')
+                                    ->whereNull('sales_invoice_details.deleted_at');
+                            })
                             ->pluck('invoice_number')
                             ->toArray();
                         
@@ -297,27 +321,72 @@ class SalesInvoiceHeadsTable
                             if (! $isValidTerms) {
                                 $errors['terms'][] = "{$inv->invoice_number} ({$inv->terms})";
                             }
+
+                            // 5. Check SKU Valid in Master Product
+                            try {
+                                $details = \App\Models\SalesInvoiceDetail::where('invoice_number', $inv->invoice_number)
+                                    ->where('user_id', $inv->user_id)
+                                    ->whereNull('deleted_at')
+                                    ->get();
+
+                                if ($details->isNotEmpty()) {
+                                    $skuList = $details->pluck('distributor_stock_keeping_unit')->unique()->filter()->toArray();
+                                    
+                                    if (!empty($skuList)) {
+                                        $validSkus = \App\Models\SqlServer\ProductBusiness::whereIn('SKU_Business', $skuList)
+                                            ->pluck('SKU_Business')
+                                            ->toArray();
+
+                                        foreach ($details as $detail) {
+                                            $isValid = in_array($detail->distributor_stock_keeping_unit, $validSkus);
+                                            $detail->update(['is_sku_valid' => $isValid]);
+
+                                            if (!$isValid) {
+                                                $errors['sku'][] = "{$inv->invoice_number}: {$detail->distributor_stock_keeping_unit}";
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch (\Throwable $e) {
+                                $errors['sku'][] = "{$inv->invoice_number}: DB Check Failed";
+                            }
                         }
 
-                        // 4. Check Invoice Exists in RCM
-                        $invoiceNumbers = $pending->pluck('invoice_number')->unique()->filter();
+                        // 4. Check Invoice Exists in RCM (HEAD and DRAFT tables)
+                        // IMPORTANT: Always get fresh data from RCM, no caching
+                        $invoiceNumbers = $pending->pluck('invoice_number')->unique()->filter()->values()->toArray();
                         try {
-                            $existingInRcm = \App\Models\SqlServer\SqlServerSalesInvoiceHead::whereIn('invoice_number', $invoiceNumbers)
+                            // Force fresh connection to SQL Server
+                            $sqlConnection = DB::connection('sqlsrv_tgu');
+                            $sqlConnection->reconnect();
+                            
+                            // Check HEAD table with fresh query
+                            $existingInRcm = \App\Models\SqlServer\SqlServerSalesInvoiceHead::on('sqlsrv_tgu')
+                                ->whereIn('invoice_number', $invoiceNumbers)
                                 ->pluck('invoice_number')
                                 ->toArray();
+                            
+                            // Check DRAFT table with fresh query
+                            $existingInDraft = \App\Models\SqlServer\TrInvDraftMain::on('sqlsrv_tgu')
+                                ->whereIn('invoice_number', $invoiceNumbers)
+                                ->pluck('invoice_number')
+                                ->toArray();
+                            
+                            // Merge duplicates from both tables
+                            $allDuplicates = array_unique(array_merge($existingInRcm, $existingInDraft));
                         } catch (\Throwable $e) {
-                             Notification::make()->title('Gagal connect RCM (Invoice)')->danger()->send();
+                             Notification::make()->title('Gagal connect RCM (Invoice)')->body($e->getMessage())->danger()->send();
                              return;
                         }
 
-                        // Reset all to unique first
+                        // Reset ALL pending invoices to unique FIRST (important for re-validation)
                         SalesInvoiceHead::whereIn('id', $pending->pluck('id'))->update(['is_invoice_unique' => true]);
 
-                        if (! empty($existingInRcm)) {
+                        if (! empty($allDuplicates)) {
                             SalesInvoiceHead::where('user_id', $userId)
-                                ->whereIn('invoice_number', $existingInRcm)
+                                ->whereIn('invoice_number', $allDuplicates)
                                 ->update(['is_invoice_unique' => false]);
-                            $errors['duplicate'] = $existingInRcm;
+                            $errors['duplicate'] = $allDuplicates;
                         }
 
                         $livewire->dispatch('refreshStats');
@@ -389,10 +458,26 @@ class SalesInvoiceHeadsTable
                                 ->sendToDatabase(Auth::user());
                         }
 
+                        // 5. SKU Notification (NEW)
+                        if (!empty($errors['sku'])) {
+                            $hasErrors = true;
+                            $count = count($errors['sku']);
+                            $list = implode(', ', array_slice($errors['sku'], 0, 5));
+                            if ($count > 5) $list .= ", +".($count-5)." more";
+
+                            Notification::make()
+                                ->title("❌ SKU Tidak Valid ({$count})")
+                                ->body("SKU tidak ditemukan di Master Product:\n{$list}")
+                                ->danger()
+                                ->duration(6000)
+                                ->send()
+                                ->sendToDatabase(Auth::user());
+                        }
+
                         if (!$hasErrors) {
                             Notification::make()
                                 ->title('Semua Validasi Sukses!')
-                                ->body('Data siap dikirim. Integritas, Toko, Terms, dan Uniqueness aman.')
+                                ->body('Data siap dikirim. Integritas, Toko, Terms, Uniqueness, dan SKU aman.')
                                 ->success()
                                 ->send()
                                 ->sendToDatabase(Auth::user());
@@ -447,15 +532,24 @@ class SalesInvoiceHeadsTable
                         \Filament\Forms\Components\Select::make('site_code_selection')
                             ->label('Pilih Cabang / Area')
                             ->options(function () {
-                                return \App\Models\SqlServer\MsCabang::pluck('cab_desc', 'cab_code');
+                                $allowed = config('rcm.allowed_cab_codes', []);
+                                $query = \App\Models\SqlServer\MsCabang::query();
+                                if (!empty($allowed)) {
+                                    $query->whereIn('cab_code', $allowed);
+                                }
+                                return $query->pluck('cab_desc', 'cab_code');
                             })
-                            ->searchable()
                             ->searchable()
                             ->required(),
                         \Filament\Forms\Components\Select::make('client_selection')
                             ->label('Pilih Client (Optional)')
                             ->options(function () {
-                                return \App\Models\SqlServer\MsGudang::distinct()->pluck('Gudang_code', 'Gudang_code')->toArray();
+                                $allowed = config('rcm.allowed_gudang_codes', []);
+                                $query = \App\Models\SqlServer\MsGudang::distinct();
+                                if (!empty($allowed)) {
+                                    $query->whereIn('Gudang_code', $allowed);
+                                }
+                                return $query->pluck('Gudang_code', 'Gudang_code')->toArray();
                             })
                             ->searchable()
                             ->placeholder('Biarkan kosong untuk auto-detect'),
@@ -467,7 +561,10 @@ class SalesInvoiceHeadsTable
                     ->icon('heroicon-o-arrow-up-tray')
                     ->color('primary')
                     ->importer(SalesInvoiceHeadImporter::class)
-                    ->options(fn () => ['user_id' => Auth::id()]),
+                    ->options(fn () => [
+                        'user_id' => Auth::id(),
+                        'import_batch' => now()->format('Ymd-His'),
+                    ]),
 
                 // Export ke CSV / XLSX
                 ExportAction::make()
@@ -517,15 +614,24 @@ class SalesInvoiceHeadsTable
                         \Filament\Forms\Components\Select::make('site_code_selection')
                             ->label('Pilih Cabang / Area')
                             ->options(function () {
-                                return \App\Models\SqlServer\MsCabang::pluck('cab_desc', 'cab_code');
+                                $allowed = config('rcm.allowed_cab_codes', []);
+                                $query = \App\Models\SqlServer\MsCabang::query();
+                                if (!empty($allowed)) {
+                                    $query->whereIn('cab_code', $allowed);
+                                }
+                                return $query->pluck('cab_desc', 'cab_code');
                             })
-                            ->searchable()
                             ->searchable()
                             ->required(),
                         \Filament\Forms\Components\Select::make('client_selection')
                             ->label('Pilih Client (Optional)')
                             ->options(function () {
-                                return \App\Models\SqlServer\MsGudang::distinct()->pluck('Gudang_code', 'Gudang_code')->toArray();
+                                $allowed = config('rcm.allowed_gudang_codes', []);
+                                $query = \App\Models\SqlServer\MsGudang::distinct();
+                                if (!empty($allowed)) {
+                                    $query->whereIn('Gudang_code', $allowed);
+                                }
+                                return $query->pluck('Gudang_code', 'Gudang_code')->toArray();
                             })
                             ->searchable()
                             ->placeholder('Biarkan kosong untuk auto-detect'),
@@ -574,15 +680,24 @@ class SalesInvoiceHeadsTable
                             \Filament\Forms\Components\Select::make('site_code_selection')
                                 ->label('Pilih Cabang / Area')
                                 ->options(function () {
-                                    return \App\Models\SqlServer\MsCabang::pluck('cab_desc', 'cab_code');
+                                    $allowed = config('rcm.allowed_cab_codes', []);
+                                    $query = \App\Models\SqlServer\MsCabang::query();
+                                    if (!empty($allowed)) {
+                                        $query->whereIn('cab_code', $allowed);
+                                    }
+                                    return $query->pluck('cab_desc', 'cab_code');
                                 })
-                                ->searchable()
                                 ->searchable()
                                 ->required(),
                             \Filament\Forms\Components\Select::make('client_selection')
                                 ->label('Pilih Client (Optional)')
                                 ->options(function () {
-                                    return \App\Models\SqlServer\MsGudang::distinct()->pluck('Gudang_code', 'Gudang_code')->toArray();
+                                    $allowed = config('rcm.allowed_gudang_codes', []);
+                                    $query = \App\Models\SqlServer\MsGudang::distinct();
+                                    if (!empty($allowed)) {
+                                        $query->whereIn('Gudang_code', $allowed);
+                                    }
+                                    return $query->pluck('Gudang_code', 'Gudang_code')->toArray();
                                 })
                                 ->searchable()
                                 ->placeholder('Biarkan kosong untuk auto-detect'),

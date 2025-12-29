@@ -23,7 +23,20 @@ class SalesInvoiceDetailsTable
     {
         return $table
             ->poll('5s')
-            ->modifyQueryUsing(fn ($query) => $query->where('user_id', Auth::id())->orderBy('is_unique', 'asc'))
+            ->defaultPaginationPageOption(100)
+            ->paginated([10, 25, 50, 100])
+
+            ->modifyQueryUsing(fn ($query) => $query
+                ->where('user_id', Auth::id())
+                // Exclude details whose parent head has been sent
+                ->whereNotIn('invoice_number', function ($subquery) {
+                    $subquery->select('invoice_number')
+                        ->from('sales_invoice_heads')
+                        ->where('user_id', Auth::id())
+                        ->where('upload_status', 'sent');
+                })
+                ->orderBy('is_sku_valid', 'asc')
+                ->orderBy('is_unique', 'asc'))
             ->columns([
                 TextColumn::make('invoice_number')
                     ->label('Invoice No')
@@ -56,7 +69,41 @@ class SalesInvoiceDetailsTable
 
                 TextColumn::make('distributor_stock_keeping_unit')
                     ->label('SKU')
-                    ->searchable(),
+                    ->searchable()
+                    ->color(function ($state) {
+                        if (empty($state)) return null;
+                        
+                        static $cache = [];
+                        
+                        if (array_key_exists($state, $cache)) {
+                            return $cache[$state] ? 'success' : 'danger';
+                        }
+
+                        try {
+                            $exists = \App\Models\SqlServer\ProductBusiness::where('SKU_Business', $state)->exists();
+                            $cache[$state] = $exists;
+                            return $exists ? 'success' : 'danger';
+                        } catch (\Throwable $e) {
+                            return null; // Fail safe
+                        }
+                    })
+                    ->tooltip(function ($state) {
+                        if (empty($state)) return null;
+                        
+                        static $cache = [];
+                        
+                        if (array_key_exists($state, $cache)) {
+                            return $cache[$state] ? 'SKU ditemukan di RCM' : 'SKU tidak ditemukan di RCM';
+                        }
+
+                        try {
+                            $exists = \App\Models\SqlServer\ProductBusiness::where('SKU_Business', $state)->exists();
+                            $cache[$state] = $exists;
+                            return $exists ? 'SKU ditemukan di RCM' : 'SKU tidak ditemukan di RCM';
+                        } catch (\Throwable $e) {
+                            return 'Gagal cek ke RCM';
+                        }
+                    }),
 
                 TextColumn::make('unit_quantity')
                     ->numeric(2)
@@ -167,12 +214,63 @@ class SalesInvoiceDetailsTable
                         $livewire->dispatch('refreshStats'); // Optional if you have stats
                     }),
 
+                \Filament\Actions\Action::make('checkSku')
+                    ->label('Validasi SKU')
+                    ->icon('heroicon-o-cube')
+                    ->color('info')
+                    ->action(function (\Livewire\Component $livewire) {
+                        $details = \App\Models\SalesInvoiceDetail::where('user_id', Auth::id())->get();
+
+                        if ($details->isEmpty()) {
+                            \Filament\Notifications\Notification::make()->title('Tidak ada data')->warning()->send();
+                            return;
+                        }
+
+                        $skuList = $details->pluck('distributor_stock_keeping_unit')->unique()->filter();
+
+                        try {
+                            // Ambil SKU yang ada di RCM
+                            $existingSkus = \App\Models\SqlServer\ProductBusiness::whereIn('SKU_Business', $skuList)
+                                ->pluck('SKU_Business')
+                                ->toArray();
+                        } catch (\Throwable $e) {
+                            \Filament\Notifications\Notification::make()->title('Gagal koneksi ke RCM')->body($e->getMessage())->danger()->send();
+                            return;
+                        }
+
+                        $invalidCount = 0;
+
+                        foreach ($details as $detail) {
+                            $isValid = in_array($detail->distributor_stock_keeping_unit, $existingSkus);
+                            $detail->update(['is_sku_valid' => $isValid]);
+
+                            if (!$isValid) {
+                                $invalidCount++;
+                            }
+                        }
+
+                        if ($invalidCount === 0) {
+                            \Filament\Notifications\Notification::make()->title('Semua SKU Valid')->success()->send();
+                        } else {
+                            \Filament\Notifications\Notification::make()
+                                ->title("Ditemukan {$invalidCount} SKU tidak valid")
+                                ->danger()
+                                ->persistent()
+                                ->send();
+                        }
+
+                        $livewire->dispatch('refreshStats');
+                    }),
+
                 ImportAction::make()
                     ->label('Import CSV')
                     ->icon('heroicon-o-arrow-up-tray')
                     ->color('primary')
                     ->importer(SalesInvoiceDetailImporter::class)
-                    ->options(fn () => ['user_id' => Auth::id()]),
+                    ->options(fn () => [
+                        'user_id' => Auth::id(),
+                        'import_batch' => now()->format('Ymd-His'),
+                    ]),
 
                 ExportAction::make()
                     ->label('Export')

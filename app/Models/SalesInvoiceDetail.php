@@ -49,7 +49,9 @@ class SalesInvoiceDetail extends Model
         'net_value',
         'last_updated_at',
         'user_id',
+        'is_sku_valid',
         'is_unique',
+        'import_batch',
     ];
 
     public function user()
@@ -64,6 +66,7 @@ class SalesInvoiceDetail extends Model
         'gross_value' => 'decimal:2',
         'net_value' => 'decimal:2',
         'last_updated_at' => 'datetime',
+        'is_sku_valid' => 'boolean',
         'is_unique' => 'boolean',
     ];
 

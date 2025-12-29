@@ -72,6 +72,7 @@ class SalesInvoiceHead extends Model
         'is_terms_valid',
         'is_invoice_unique',
         'user_id',
+        'import_batch',
     ];
 
     public function user()
@@ -99,7 +100,8 @@ class SalesInvoiceHead extends Model
 
     public function details()
     {
-        return $this->hasMany(SalesInvoiceDetail::class, 'invoice_number', 'invoice_number');
+        return $this->hasMany(SalesInvoiceDetail::class, 'invoice_number', 'invoice_number')
+                    ->where('user_id', $this->user_id);
     }
 
     protected static function booted()

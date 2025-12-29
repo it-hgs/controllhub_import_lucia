@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class MsCabang extends Model
 {
-    protected $connection = 'mysql_hr';
+    protected $connection = 'sqlsrv_tgu';
     protected $table = 'ms_cabang';
 
     public $timestamps = false;

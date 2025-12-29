@@ -3,11 +3,14 @@
 namespace App\Services;
 
 use App\Models\SalesInvoiceHead;
+use App\Models\SalesInvoiceDetail;
 use App\Models\SqlServer\SqlServerSalesInvoiceHead;
 use App\Models\SqlServer\SqlServerSalesInvoiceDetail;
+use App\Models\SqlServer\TrInvDraftMain;
 use App\Models\SqlServer\Retailer;
 use App\Models\SqlServer\MsCabang;
 use App\Models\SqlServer\MsGudang;
+use App\Models\SqlServer\ProductBusiness;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -20,7 +23,14 @@ class SalesInvoiceSyncService
      */
     public function sendOne(SalesInvoiceHead $head, ?string $forcedSiteCode = null, ?string $forcedClient = null, bool $skipValidation = false): array
     {
-        $head->load('details');
+        // Manually load details with explicit user_id matching
+        // The relationship scope ($this->user_id) doesn't work reliably with eager loading
+        $details = \App\Models\SalesInvoiceDetail::where('invoice_number', $head->invoice_number)
+            ->where('user_id', $head->user_id)
+            ->get();
+        
+        // Set the relation manually so we can use $head->details later
+        $head->setRelation('details', $details);
 
         try {
             // 0. Validation (Auto-Check)
@@ -53,6 +63,13 @@ class SalesInvoiceSyncService
 
             if ($head->is_invoice_unique !== true) {
                 throw new \Exception("Invoice terdeteksi duplikat atau belum dicek. Silakan jalankan 'Check Invoice di RCM' terlebih dahulu.");
+            }
+
+            // Check if any detail has invalid SKU
+            $invalidSkuCount = $head->details->where('is_sku_valid', false)->count();
+            if ($invalidSkuCount > 0) {
+                $invalidSkus = $head->details->where('is_sku_valid', false)->pluck('distributor_stock_keeping_unit')->implode(', ');
+                throw new \Exception("Ada {$invalidSkuCount} SKU yang tidak valid di master: {$invalidSkus}. Silakan perbaiki terlebih dahulu.");
             }
 
             // 0. Generate / Get InvImpCode
@@ -121,9 +138,9 @@ class SalesInvoiceSyncService
                     'invoice_date'               => $head->invoice_date,
                     'sales_order_date'           => $head->sales_order_date,
                     'delivered_date'             => $head->delivered_date,
-                    'proof_of_delivery_date'     => $head->proof_of_delivery_date,
+                    'proof_of_delivery_date'     => $head->delivered_date ? \Carbon\Carbon::parse($head->delivered_date)->addDays(2) : now(), // proof_of_delivery_date = delivered_date + 2 days
                     'terms'                      => $head->terms,
-                    'remarks'                    => $head->remarks,
+                    'remarks'                    => \Illuminate\Support\Str::limit($head->remarks, 190, ''),
                     'billing_retailer_code'      => $head->billing_retailer_code,
                     'billing_retailer_name'      => $head->billing_retailer_name,
                     'invoice_discount'           => $head->invoice_discount,
@@ -155,6 +172,43 @@ class SalesInvoiceSyncService
                     'generator_code_print'       => null,
                     'date_generator_code_print'  => null,
                     'status_invoice_jasa'        => null,
+                ]);
+
+                // 1.5 Insert ke tr_inv_draft_main
+                // Cek duplikat di tr_inv_draft_main
+                $existsInDraft = TrInvDraftMain::where('invoice_number', $head->invoice_number)->exists();
+                if ($existsInDraft) {
+                    throw new \Exception("Invoice {$head->invoice_number} sudah ada di tr_inv_draft_main. Update tidak diizinkan.");
+                }
+
+                $trInvDraftMainCode = $this->generateTrInvDraftMainCode($recAreacode);
+                
+                TrInvDraftMain::create([
+                    // Audit Fields
+                    'rec_usercreated'            => Auth::check() ? Auth::user()->name : 'SYSTEM',
+                    'rec_userupdate'             => Auth::check() ? Auth::user()->name : 'SYSTEM',
+                    'rec_datecreated'            => now(),
+                    'rec_dateupdate'             => now(),
+                    'rec_status'                 => '1',
+                    'rec_comcode'                => $recComcode,
+                    'rec_areacode'               => $recAreacode,
+
+                    // Key Fields
+                    'Tr_Inv_draft_main_Code'     => $trInvDraftMainCode,
+                    'invoice_number'             => $head->invoice_number,
+
+                    // Transaction Fields
+                    'Tr_SO_main_Code'            => $head->sales_order_number,
+                    'Inv_Date'                   => $head->invoice_date,
+                    'Date_Inv_Draft'             => now(),
+                    'Value_Inv_Draft'            => $head->net_value,
+                    'Ms_bisnis'                  => $client,
+                    'Picking_Check'              => '0',
+                    'Valid_Check'                => '0',
+                    'Retailer_Code'              => $head->retailer_code,
+                    'generator_code_print'       => null,
+                    'date_generator_code_print'  => null,
+                    'inv_status_pod'             => null,
                 ]);
 
                 // 2. Hapus detail lama di SQL Server untuk invoice ini
@@ -293,6 +347,7 @@ class SalesInvoiceSyncService
             'retailer' => [],
             'terms' => [],
             'duplicate' => [],
+            'sku' => [],
         ];
 
         if ($heads->isEmpty()) {
@@ -300,9 +355,17 @@ class SalesInvoiceSyncService
         }
 
         // 1. Integrity Check (Has Details?)
-        // Pre-load details check
+        // Pre-load details check - use subquery to correctly match invoice_number AND user_id
         $ids = $heads->pluck('id');
-        $headsWithNoDetails = SalesInvoiceHead::whereIn('id', $ids)->doesntHave('details')->pluck('id', 'invoice_number');
+        $headsWithNoDetails = SalesInvoiceHead::whereIn('id', $ids)
+            ->whereNotExists(function ($query) {
+                $query->select(DB::raw(1))
+                    ->from('sales_invoice_details')
+                    ->whereColumn('sales_invoice_details.invoice_number', 'sales_invoice_heads.invoice_number')
+                    ->whereColumn('sales_invoice_details.user_id', 'sales_invoice_heads.user_id')
+                    ->whereNull('sales_invoice_details.deleted_at');
+            })
+            ->pluck('id', 'invoice_number');
         
         foreach ($headsWithNoDetails as $invNum => $id) {
             $errors['integrity'][] = $invNum;
@@ -359,6 +422,39 @@ class SalesInvoiceSyncService
             if (! $isValidTerms) {
                 $errors['terms'][] = "{$head->invoice_number} ({$head->terms})";
             }
+
+            // Check SKU Valid in Master Product (Combined in same loop)
+            try {
+                // Load details for this head
+                $details = \App\Models\SalesInvoiceDetail::where('invoice_number', $head->invoice_number)
+                    ->where('user_id', $head->user_id)
+                    ->whereNull('deleted_at')
+                    ->get();
+
+                if ($details->isNotEmpty()) {
+                    // Get all SKUs from details
+                    $skuList = $details->pluck('distributor_stock_keeping_unit')->unique()->filter()->toArray();
+                    
+                    if (!empty($skuList)) {
+                        // Check against master
+                        $validSkus = ProductBusiness::whereIn('SKU_Business', $skuList)
+                            ->pluck('SKU_Business')
+                            ->toArray();
+
+                        // Update each detail's is_sku_valid flag
+                        foreach ($details as $detail) {
+                            $isValid = in_array($detail->distributor_stock_keeping_unit, $validSkus);
+                            $detail->update(['is_sku_valid' => $isValid]);
+
+                            if (!$isValid) {
+                                $errors['sku'][] = "{$head->invoice_number}: {$detail->distributor_stock_keeping_unit}";
+                            }
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                $errors['sku'][] = "{$head->invoice_number}: DB Check Failed - " . $e->getMessage();
+            }
         }
 
         // 4. Check Invoice Exists in RCM
@@ -368,16 +464,25 @@ class SalesInvoiceSyncService
         SalesInvoiceHead::whereIn('id', $ids)->update(['is_invoice_unique' => true]);
 
         try {
+            // Check duplicates in HEAD table
             $existingInRcm = SqlServerSalesInvoiceHead::whereIn('invoice_number', $invoiceNumbers)
                 ->pluck('invoice_number')
                 ->toArray();
             
-            if (! empty($existingInRcm)) {
-                SalesInvoiceHead::whereIn('invoice_number', $existingInRcm)
+            // Check duplicates in DRAFT table
+            $existingInDraft = TrInvDraftMain::whereIn('invoice_number', $invoiceNumbers)
+                ->pluck('invoice_number')
+                ->toArray();
+            
+            // Merge both duplicate lists
+            $allDuplicates = array_unique(array_merge($existingInRcm, $existingInDraft));
+            
+            if (! empty($allDuplicates)) {
+                SalesInvoiceHead::whereIn('invoice_number', $allDuplicates)
                     ->whereIn('id', $ids) // Ensure we only update what we are checking
                     ->update(['is_invoice_unique' => false]);
                     
-                $errors['duplicate'] = $existingInRcm;
+                $errors['duplicate'] = $allDuplicates;
             }
         } catch (\Throwable $e) {
             // Ignore DB check fail? Or Flag all?
@@ -413,6 +518,30 @@ class SalesInvoiceSyncService
         }
 
         return $prefix . str_pad($newSequence, 5, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * Generate kode unik untuk Tr_Inv_draft_main_Code
+     * Format: DPC-{areacode}-YYYYMM-NNNN
+     */
+    private function generateTrInvDraftMainCode(string $areacode): string
+    {
+        $prefix = 'DPC-' . $areacode . '-' . date('Ym') . '-'; // DPC-TGU0008-202512-
+        
+        // Get latest code matching prefix
+        $latest = TrInvDraftMain::where('Tr_Inv_draft_main_Code', 'like', $prefix . '%')
+            ->orderBy('Tr_Inv_draft_main_Code', 'desc')
+            ->first();
+
+        if ($latest) {
+            // Extract sequence number (last 4 digits)
+            $lastSequence = (int) substr($latest->Tr_Inv_draft_main_Code, -4);
+            $newSequence = $lastSequence + 1;
+        } else {
+            $newSequence = 1;
+        }
+
+        return $prefix . str_pad($newSequence, 4, '0', STR_PAD_LEFT);
     }
 
     private function parseDiscountPercentage(?string $state): float

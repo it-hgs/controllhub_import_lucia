@@ -14,10 +14,11 @@ return new class extends Migration
         Schema::create('sales_invoice_details', function (Blueprint $table) {
             $table->bigIncrements('id');
             $table->foreignId('user_id')->nullable()->constrained('users')->nullOnDelete();
-            // Relasi ke HEAD
+            $table->string('import_batch', 50)->nullable()->index();
+            // Relasi ke HEAD (Composite FK)
             $table->string('invoice_number', 100);
-            $table->foreign('invoice_number')
-                ->references('invoice_number')
+            $table->foreign(['invoice_number', 'user_id'])
+                ->references(['invoice_number', 'user_id'])
                 ->on('sales_invoice_heads')
                 ->onDelete('cascade');
 
@@ -39,6 +40,7 @@ return new class extends Migration
             $table->decimal('net_value', 18, 2)->default(0);
 
             $table->timestampTz('last_updated_at')->nullable()->index();
+            $table->boolean('is_sku_valid')->nullable();
             $table->boolean('is_unique')->nullable();
             $table->softDeletes();
             $table->timestamps();
