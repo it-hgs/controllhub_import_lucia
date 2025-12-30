@@ -85,3 +85,45 @@ Route::get('/debug-retailer', function () {
         'raw_sales_attribute' => bin2hex($retailer->sales_attribute),
     ];
 });
+
+Route::get('/test-broadcast', function () {
+    try {
+        $config = config('broadcasting.default');
+        $connection = config("broadcasting.connections.{$config}");
+        
+        // Create dummy message if none exists
+        $user = \App\Models\User::first();
+        if (!$user) return 'No user found';
+        
+        $group = \App\Models\ChatGroup::first();
+        if (!$group) {
+             $group = \App\Models\ChatGroup::create(['name' => 'Test Group', 'created_by' => $user->id]);
+        }
+        
+        $msg = \App\Models\ChatMessage::create([
+            'chat_group_id' => $group->id,
+            'user_id' => $user->id,
+            'message' => 'Test Broadcast ' . now(),
+            'type' => 'text'
+        ]);
+        
+        // Trigger Event
+        broadcast(new \App\Events\MessageSent($msg));
+        
+        return [
+            'status' => 'Event Dispatched',
+            'config_default' => $config,
+            'connection_driver' => $connection['driver'] ?? 'unknown',
+            'reverb_host' => env('REVERB_HOST'),
+            'reverb_port' => env('REVERB_PORT'),
+            'vite_reverb_host' => env('VITE_REVERB_HOST'),
+            'message_id' => $msg->id,
+            'should_broadcast_now' => is_subclass_of(\App\Events\MessageSent::class, \Illuminate\Contracts\Broadcasting\ShouldBroadcastNow::class),
+        ];
+    } catch (\Throwable $e) {
+        return [
+            'error' => $e->getMessage(),
+            'trace' => $e->getTraceAsString()
+        ];
+    }
+});
