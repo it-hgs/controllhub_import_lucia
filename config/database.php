@@ -113,19 +113,21 @@ return [
             'trust_server_certificate' => env('DB_TRUST_SERVER_CERTIFICATE', 'false'),
         ],
 
-    'sqlsrv_tgu' => [
-        'driver' => 'sqlsrv',
-        'host' => env('SQLSRV_TGU_HOST', 'localhost'),
-        'port' => env('SQLSRV_TGU_PORT', '1433'),
-        'database' => env('SQLSRV_TGU_DATABASE', 'forge'),
-        'username' => env('SQLSRV_TGU_USERNAME', 'forge'),
-        'password' => env('SQLSRV_TGU_PASSWORD', ''),
-        'charset' => env('DB_CHARSET', 'utf8'),
-        'prefix' => '',
-        'prefix_indexes' => true,
-        'TrustServerCertificate' => env('SQLSRV_TGU_TRUST_SERVER_CERTIFICATE', true),
-        // 'Encrypt' => env('SQLSRV_TGU_ENCRYPT', 'no'),
-    ],
+        'sqlsrv_tgu' => [
+            'driver' => 'sqlsrv',
+            'host' => env('SQLSRV_TGU_HOST', 'localhost'),
+            'port' => env('SQLSRV_TGU_PORT', '1433'),
+            'database' => env('SQLSRV_TGU_DATABASE', 'forge'),
+            'username' => env('SQLSRV_TGU_USERNAME', 'forge'),
+            'password' => env('SQLSRV_TGU_PASSWORD', ''),
+            'charset' => env('DB_CHARSET', 'utf8'),
+            'prefix' => '',
+            'prefix_indexes' => true,
+            // ODBC Driver 18 fix: disable encryption for self-signed certificates
+            'encrypt' => env('SQLSRV_TGU_ENCRYPT', 'no'),
+            'trust_server_certificate' => env('SQLSRV_TGU_TRUST_SERVER_CERTIFICATE', 'true'),
+        ],
+
 
         'mysql_hr' => [
             'driver' => 'mysql',
@@ -175,7 +177,7 @@ return [
 
         'options' => [
             'cluster' => env('REDIS_CLUSTER', 'redis'),
-            'prefix' => env('REDIS_PREFIX', Str::slug((string) env('APP_NAME', 'laravel')).'-database-'),
+            'prefix' => env('REDIS_PREFIX', Str::slug((string) env('APP_NAME', 'laravel')) . '-database-'),
             'persistent' => env('REDIS_PERSISTENT', false),
         ],
 
