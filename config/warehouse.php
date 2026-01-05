@@ -26,9 +26,9 @@ return [
     |
     */
     'area_options' => [
-        'TGU0012' => 'TGU0012 - Cakung (CKG)',
-        'TGU0011' => 'TGU0011 - Jatinegara (JGL)',
-        'TGU0013' => 'TGU0013 - Pasar Rebo (PHT)',
-        'TGU0008' => 'TGU0008 - Sunter (STR)',
+        'TGU0012' => 'TGU0012 - TGU CENGKARENG',
+        'TGU0011' => 'TGU0011 - TGU JONGGOL',
+        'TGU0013' => 'TGU0013 - TGU PERMATA',
+        'TGU0008' => 'TGU0008 - TGU SUNTER',
     ],
 ];

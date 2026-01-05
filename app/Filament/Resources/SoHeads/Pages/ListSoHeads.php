@@ -18,13 +18,7 @@ class ListSoHeads extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
-            ImportAction::make()
-                ->importer(SoHeadImporter::class)
-                ->options([
-                    'user_id' => auth()->id(),
-                    'import_batch' => now()->format('Ymd-His'),
-                ])
-                ->chunkSize(500),
+            
             // CreateAction::make(),
         ];
     }
