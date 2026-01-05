@@ -2,10 +2,12 @@
 
 namespace App\Filament\Resources\SoHeads\Tables;
 
+use App\Filament\Imports\SoHeadImporter;
 use Filament\Actions\Action;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
+use Filament\Actions\ImportAction;
 use Filament\Actions\ViewAction;
 use Filament\Notifications\Notification;
 use Filament\Tables\Columns\IconColumn;
@@ -492,7 +494,7 @@ class SoHeadsTable
                 Action::make('validateSku')
                     ->label('Validasi SKU Stock')
                     ->icon('heroicon-o-cube')
-                    ->color('info')
+                    ->color('warning')
                     ->requiresConfirmation()
                     ->modalHeading('Validasi SKU Stock?')
                     ->modalDescription('Proses ini akan mengecek semua SKU ke database SQL Server untuk memastikan stok tersedia.')
@@ -679,6 +681,17 @@ class SoHeadsTable
                                 ->send();
                         }
                     }),
+                    ImportAction::make()
+                        ->label('Import SO')
+                        ->icon('heroicon-o-arrow-up-tray')
+                        ->color('primary')
+                        ->importer(SoHeadImporter::class)
+                        ->options([
+                            'user_id' => auth()->id(),
+                            'import_batch' => now()->format('Ymd-His'),
+                        ])
+                        ->chunkSize(500)
+                        ->maxRows(15000),
             ])
             ->recordActions([
                 ViewAction::make(),

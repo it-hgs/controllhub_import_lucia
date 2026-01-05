@@ -17,6 +17,30 @@ class SoHeadImporter extends Importer
     protected static ?string $model = SoHead::class;
 
     /**
+     * Job retry timeout untuk VPS kecil
+     */
+    public function getJobRetryUntil(): ?\Carbon\CarbonInterface
+    {
+        return now()->addMinutes(30);
+    }
+
+    /**
+     * Queue connection untuk import jobs
+     */
+    public function getJobConnection(): ?string
+    {
+        return 'database';
+    }
+
+    /**
+     * Queue name untuk import jobs - dipisah dari queue default
+     */
+    public function getJobQueue(): ?string
+    {
+        return 'imports';
+    }
+
+    /**
      * Additional form fields for import modal
      */
     public static function getOptionsFormComponents(): array
@@ -236,13 +260,6 @@ class SoHeadImporter extends Importer
         $userId = $this->options['user_id'] ?? auth()->id();
         $data['user_id'] = $userId;
 
-        // Debug: Write to file to see options structure
-        file_put_contents(
-            storage_path('importer_debug.txt'),
-            date('Y-m-d H:i:s') . ' Options: ' . json_encode($this->options) . "\n",
-            FILE_APPEND
-        );
-
         // Set area from import options - try multiple possible keys
         $areaCode = $this->options['rec_areacode']
             ?? $this->options['data']['rec_areacode']
@@ -304,13 +321,6 @@ class SoHeadImporter extends Importer
         $batchId = 'SO-' . $batchTimestamp;
 
         $this->record->import_batch = $batchId;
-
-        // Debug: Write options to file
-        file_put_contents(
-            storage_path('importer_debug.txt'),
-            date('Y-m-d H:i:s') . ' beforeSave Options: ' . json_encode($this->options) . "\n",
-            FILE_APPEND
-        );
 
         // Set rec_areacode and rec_comcode from options
         if (!empty($this->options['rec_areacode'])) {

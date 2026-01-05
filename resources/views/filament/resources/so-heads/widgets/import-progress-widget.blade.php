@@ -12,10 +12,17 @@
                             <span class="font-bold text-primary-600">Importing Sales Order...</span>
                         @endif
                     </div>
-                    <span class="text-sm text-gray-500">
-                        {{ number_format($this->activeImport->processed_rows) }} /
-                        {{ number_format($this->activeImport->total_rows) }} Rows ({{ $this->getProgressPercentage() }}%)
-                    </span>
+                    <div class="text-right">
+                        <span class="text-sm text-gray-500">
+                            {{ number_format($this->activeImport->processed_rows) }} /
+                            {{ number_format($this->activeImport->total_rows) }} Rows ({{ $this->getProgressPercentage() }}%)
+                        </span>
+                        @if (!$this->activeImport->completed_at && $this->getEstimatedTimeRemaining())
+                            <div class="text-xs text-primary-500">
+                                ⏱️ Estimasi: {{ $this->getEstimatedTimeRemaining() }}
+                            </div>
+                        @endif
+                    </div>
                 </div>
 
                 <!-- Progress Bar -->
@@ -25,14 +32,16 @@
                     </div>
                 </div>
 
-                <div class="mt-2 text-xs text-gray-400">
-                    File: {{ $this->activeImport->file_name }}
+                <div class="mt-2 text-xs text-gray-400 flex flex-wrap gap-x-3">
+                    <span>📄 {{ $this->activeImport->file_name }}</span>
                     @if ($this->activeImport->successful_rows > 0)
-                        | Berhasil: {{ number_format($this->activeImport->successful_rows) }}
+                        <span class="text-success-500">✅ Berhasil: {{ number_format($this->activeImport->successful_rows) }}</span>
                     @endif
                     @if ($this->activeImport->getFailedRowsCount() > 0)
-                        | <span class="text-danger-500">Gagal:
-                            {{ number_format($this->activeImport->getFailedRowsCount()) }}</span>
+                        <span class="text-danger-500">❌ Gagal: {{ number_format($this->activeImport->getFailedRowsCount()) }}</span>
+                    @endif
+                    @if (!$this->activeImport->completed_at)
+                        <span class="text-gray-400 italic">Import berjalan di background, Anda bisa meninggalkan halaman ini</span>
                     @endif
                 </div>
             </x-filament::section>

@@ -64,4 +64,51 @@ class SoHeadImportProgressWidget extends Widget
 
         return (int) (($import->processed_rows / $import->total_rows) * 100);
     }
+
+    /**
+     * Get estimated time remaining for the import
+     */
+    public function getEstimatedTimeRemaining(): ?string
+    {
+        $import = $this->activeImport;
+        
+        if (!$import || $import->processed_rows == 0) {
+            return null;
+        }
+        
+        $elapsed = $import->created_at->diffInSeconds(now());
+        $rowsPerSecond = $import->processed_rows / max($elapsed, 1);
+        $remainingRows = $import->total_rows - $import->processed_rows;
+        $estimatedSeconds = $remainingRows / max($rowsPerSecond, 0.1);
+        
+        if ($estimatedSeconds < 60) {
+            return round($estimatedSeconds) . ' detik';
+        } elseif ($estimatedSeconds < 3600) {
+            return round($estimatedSeconds / 60) . ' menit';
+        }
+        
+        return round($estimatedSeconds / 3600, 1) . ' jam';
+    }
+
+    /**
+     * Get import status text
+     */
+    public function getStatusText(): string
+    {
+        $import = $this->activeImport;
+        
+        if (!$import) {
+            return 'Tidak ada import aktif';
+        }
+        
+        if ($import->completed_at) {
+            return "Selesai: {$import->successful_rows} baris berhasil";
+        }
+        
+        $percentage = $this->getProgressPercentage();
+        $eta = $this->getEstimatedTimeRemaining();
+        
+        return "Memproses: {$import->processed_rows}/{$import->total_rows} baris ({$percentage}%)" . 
+               ($eta ? " - Estimasi: {$eta}" : '');
+    }
 }
