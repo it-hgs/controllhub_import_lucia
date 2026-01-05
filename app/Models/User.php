@@ -70,4 +70,29 @@ class User extends Authenticatable implements FilamentUser
             ->setDescriptionForEvent(fn(string $eventName) => "User {$eventName}")
             ->useLogName('user');
     }
+
+    /**
+     * Get the chat groups this user belongs to.
+     */
+    public function chatGroups(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
+    {
+        return $this->belongsToMany(ChatGroup::class, 'chat_group_members')
+            ->withPivot('role', 'joined_at');
+    }
+
+    /**
+     * Get chat groups created by this user.
+     */
+    public function createdChatGroups(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(ChatGroup::class, 'created_by');
+    }
+
+    /**
+     * Get chat messages sent by this user.
+     */
+    public function chatMessages(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(ChatMessage::class);
+    }
 }

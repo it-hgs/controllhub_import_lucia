@@ -12,8 +12,10 @@ return [
     |
     */
     'allowed_cab_codes' => [
+        'TGU0008',
         'TGU0011',
-        'TGU0002',
+        'TGU0012',
+        'TGU0013',
         // Tambahkan cab_code lain di sini
     ],
 
@@ -29,7 +31,7 @@ return [
     */
     'allowed_gudang_codes' => [
         'Heinz',
-        'Japfa',
+        'Heinz Project',
         // Tambahkan Gudang_code lain di sini
     ],
 ];
