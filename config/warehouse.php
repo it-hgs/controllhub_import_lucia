@@ -31,4 +31,19 @@ return [
         'TGU0013' => 'TGU0013 - TGU PERMATA',
         'TGU0008' => 'TGU0008 - TGU SUNTER',
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Area to Company Code Mapping (rec_comcode for RCM)
+    |--------------------------------------------------------------------------
+    |
+    | Mapping antara rec_areacode dengan rec_comcode untuk pengiriman ke RCM.
+    |
+    */
+    'area_comcode' => [
+        'TGU0012' => 'TGU',
+        'TGU0011' => 'TGU',
+        'TGU0013' => 'TGU',
+        'TGU0008' => 'TGU',
+    ],
 ];

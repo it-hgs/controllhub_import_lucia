@@ -23,11 +23,11 @@ class HistoryinvoiceResource extends Resource
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedCircleStack;
     protected static string | UnitEnum | null $navigationGroup = 'History';
 
-    protected static ?string $navigationLabel = 'History Invoice';
+    protected static ?string $navigationLabel = 'History Invoice Sales Invoice';
 
-    protected static ?string $modelLabel = 'History Invoice';
+    protected static ?string $modelLabel = 'History Invoice Sales Invoice';
 
-    protected static ?string $pluralModelLabel = 'History Invoices';
+    protected static ?string $pluralModelLabel = 'History Invoices Sales Invoice';
 
     protected static ?string $slug = 'history-invoices';
 

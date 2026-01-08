@@ -21,7 +21,7 @@ class SoHeadResource extends Resource
 {
     protected static ?string $model = SoHead::class;
 
-    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedDocumentCurrencyDollar;
 
     protected static ?string $navigationLabel = 'Sales Order';
     protected static ?string $pluralLabel = 'Sales Orders';

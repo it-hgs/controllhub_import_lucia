@@ -15,5 +15,5 @@ class Retailer extends Model
     public $incrementing = false;
     protected $keyType = 'string';
 
-    protected $fillable = ['code', 'sales_attribute'];
+    protected $fillable = ['code', 'sales_attribute', 'latitude', 'longitude'];
 }

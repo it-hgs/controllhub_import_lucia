@@ -48,6 +48,371 @@ Route::get('/test-mysql', function () {
     }
 });
 
+// Debug route untuk cek stock per SKU
+Route::get('/debug-stock', function () {
+    $sku = request('sku', '150373');
+    $rackPrefix = request('rack', 'JGL');
+    $areaCode = request('area', 'TGU0011'); // rec_areacode
+    
+    try {
+        // Query detail per rack dengan filter rec_areacode sesuai SP
+        $detail = DB::connection('sqlsrv_tgu')->select("
+            SELECT 
+                rack.ms_product_business_code,
+                rack.ms_product_business_order_code,
+                rack.ms_rack_code,
+                rack.Stock_akhir,
+                rack.rec_dateupdate,
+                rack.rec_areacode,
+                ri.rack_active,
+                ri.rack_branch,
+                ROW_NUMBER() OVER (
+                    PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_rack_code
+                    ORDER BY rack.rec_dateupdate DESC
+                ) AS RN
+            FROM TGU_tr_inv_main_mutasi_rack rack
+            INNER JOIN tgu_ms_rack_internal ri 
+                ON rack.ms_rack_code = ri.rack_internal_code
+            WHERE rack.ms_rack_code != 'Transit'
+              AND rack.ms_rack_code LIKE '{$rackPrefix}%'
+              AND rack.ms_product_business_order_code = '{$sku}'
+              AND rack.rec_areacode = '{$areaCode}'
+              AND ri.rack_active != 0
+              AND ri.rack_branch = '{$areaCode}'
+            ORDER BY rack.rec_dateupdate DESC
+        ");
+        
+        // Filter hanya RN = 1 (data terbaru per rack)
+        $latest = collect($detail)->filter(fn($row) => $row->RN == 1);
+        
+        // Filter stok > 0
+        $withStock = $latest->filter(fn($row) => $row->Stock_akhir > 0);
+        
+        // Total
+        $totalStock = $withStock->sum('Stock_akhir');
+        
+        return response()->json([
+            'sku' => $sku,
+            'rack_prefix' => $rackPrefix,
+            'area_code' => $areaCode,
+            'total_stock' => $totalStock,
+            'rack_count_with_stock' => $withStock->count(),
+            'rack_count_all' => $latest->count(),
+            'detail_with_stock' => $withStock->values(),
+            'detail_all' => $latest->values(),
+        ]);
+        
+    } catch (\Throwable $e) {
+        return response()->json([
+            'error' => $e->getMessage(),
+        ], 500);
+    }
+});
+
+// Debug route untuk cek stock tanpa filter area (raw data)
+Route::get('/debug-stock-raw', function () {
+    $sku = request('sku', '150373');
+    $rack = request('rack', 'JGL0001-01-07-02-02'); // Specific rack to check
+    
+    try {
+        // Query SEMUA record untuk rack tertentu (tanpa filter apapun)
+        $allRecords = DB::connection('sqlsrv_tgu')->select("
+            SELECT TOP 20
+                ms_product_business_code,
+                ms_product_business_order_code,
+                ms_rack_code,
+                Stock_akhir,
+                rec_dateupdate,
+                rec_areacode,
+                unit_bisnis
+            FROM TGU_tr_inv_main_mutasi_rack
+            WHERE ms_product_business_order_code = '{$sku}'
+              AND ms_rack_code = '{$rack}'
+            ORDER BY rec_dateupdate DESC
+        ");
+        
+        return response()->json([
+            'sku' => $sku,
+            'rack' => $rack,
+            'total_records' => count($allRecords),
+            'records' => $allRecords,
+            'note' => 'This shows ALL records without any filter to compare rec_areacode values'
+        ]);
+        
+    } catch (\Throwable $e) {
+        return response()->json([
+            'error' => $e->getMessage(),
+        ], 500);
+    }
+});
+
+// Debug - list unique rack codes with LATEST Stock per rack
+Route::get('/debug-rack-list', function () {
+    $sku = request('sku', '150373');
+    $rackPrefix = request('rack', 'STR');
+    $areaCode = request('area', 'TGU0008');
+    
+    try {
+        // Get LATEST record per rack
+        $result = DB::connection('sqlsrv_tgu')->select("
+            SELECT 
+                sub.ms_rack_code,
+                sub.Stock_akhir,
+                sub.rec_dateupdate
+            FROM (
+                SELECT
+                    ms_rack_code,
+                    Stock_akhir,
+                    rec_dateupdate,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY ms_product_business_code, ms_product_business_order_code, ms_rack_code
+                        ORDER BY rec_dateupdate DESC
+                    ) AS RN
+                FROM TGU_tr_inv_main_mutasi_rack
+                WHERE ms_rack_code != 'Transit'
+                  AND ms_rack_code LIKE '{$rackPrefix}%'
+                  AND ms_product_business_order_code = '{$sku}'
+                  AND rec_areacode = '{$areaCode}'
+            ) sub
+            WHERE sub.RN = 1
+            ORDER BY sub.ms_rack_code
+        ");
+        
+        $collection = collect($result);
+        $withStock = $collection->filter(fn($r) => $r->Stock_akhir > 0);
+        $totalStock = $withStock->sum('Stock_akhir');
+        
+        return response()->json([
+            'sku' => $sku,
+            'rack_prefix' => $rackPrefix,
+            'area_code' => $areaCode,
+            'total_racks' => $collection->count(),
+            'racks_with_stock' => $withStock->count(),
+            'total_stock' => $totalStock,
+            'detail_all_racks' => $collection->values(),
+        ]);
+        
+    } catch (\Throwable $e) {
+        return response()->json([
+            'error' => $e->getMessage(),
+        ], 500);
+    }
+});
+
+// Debug - bandingkan SUM ALL vs SUM LATEST
+Route::get('/debug-stock-compare', function () {
+    $sku = request('sku', '150373');
+    $rackPrefix = request('rack', 'JGL');
+    $areaCode = request('area', 'TGU0011');
+    $rackList = request('racks'); // Optional: comma-separated rack codes
+    
+    try {
+        // Build rack filter
+        $rackFilter = "ms_rack_code LIKE '{$rackPrefix}%'";
+        if ($rackList) {
+            $racks = collect(explode(',', $rackList))
+                ->map(fn($r) => "'" . trim($r) . "'")
+                ->implode(',');
+            $rackFilter = "ms_rack_code IN ({$racks})";
+        }
+        
+        // CARA SALAH: SUM semua tanpa ROW_NUMBER
+        $sumAll = DB::connection('sqlsrv_tgu')->select("
+            SELECT SUM(Stock_akhir) as total_wrong
+            FROM TGU_tr_inv_main_mutasi_rack
+            WHERE ms_rack_code != 'Transit'
+              AND {$rackFilter}
+              AND ms_product_business_order_code = '{$sku}'
+              AND rec_areacode = '{$areaCode}'
+        ");
+        
+        // CARA BENAR: SUM hanya record terbaru per rack
+        $sumLatest = DB::connection('sqlsrv_tgu')->select("
+            SELECT SUM(Stock_akhir) as total_correct
+            FROM (
+                SELECT
+                    ms_rack_code,
+                    Stock_akhir,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY ms_product_business_code, ms_product_business_order_code, ms_rack_code
+                        ORDER BY rec_dateupdate DESC
+                    ) AS RN
+                FROM TGU_tr_inv_main_mutasi_rack
+                WHERE ms_rack_code != 'Transit'
+                  AND {$rackFilter}
+                  AND ms_product_business_order_code = '{$sku}'
+                  AND rec_areacode = '{$areaCode}'
+            ) sub
+            WHERE RN = 1 AND Stock_akhir > 0
+        ");
+        
+        return response()->json([
+            'sku' => $sku,
+            'rack_filter' => $rackFilter,
+            'area_code' => $areaCode,
+            'sum_all_records' => $sumAll[0]->total_wrong ?? 0,
+            'sum_latest_only' => $sumLatest[0]->total_correct ?? 0,
+            'note' => 'sum_all_records = SALAH. sum_latest_only = BENAR (record terakhir per rack)'
+        ]);
+        
+    } catch (\Throwable $e) {
+        return response()->json([
+            'error' => $e->getMessage(),
+        ], 500);
+    }
+});
+
+// Debug route - ambil RECORD TERAKHIR per setiap rack untuk 1 SKU (sama persis dengan query utama)
+Route::get('/debug-stock-latest', function () {
+    $sku = request('sku', '150373');
+    $rackPrefix = request('rack', 'JGL');
+    $areaCode = request('area', 'TGU0011');
+    
+    try {
+        // Query SAMA PERSIS dengan SoHeadsTable.php
+        $result = DB::connection('sqlsrv_tgu')->select("
+            SELECT 
+                sub.ms_product_business_order_code,
+                sub.ms_rack_code,
+                sub.Stock_akhir,
+                sub.rec_dateupdate
+            FROM (
+                SELECT
+                    rack.ms_product_business_code,
+                    rack.ms_product_business_order_code,
+                    rack.ms_rack_code,
+                    rack.Stock_akhir,
+                    rack.rec_dateupdate,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_rack_code
+                        ORDER BY rack.rec_dateupdate DESC
+                    ) AS RN
+                FROM TGU_tr_inv_main_mutasi_rack rack
+                INNER JOIN tgu_ms_rack_internal ri 
+                    ON rack.ms_rack_code = ri.rack_internal_code
+                WHERE rack.ms_rack_code != 'Transit'
+                  AND rack.ms_rack_code LIKE '{$rackPrefix}%'
+                  AND rack.ms_product_business_order_code = '{$sku}'
+                  AND rack.rec_areacode = '{$areaCode}'
+                  AND ri.rack_active != 0
+                  AND ri.rack_branch = '{$areaCode}'
+            ) sub
+            WHERE sub.RN = 1
+            ORDER BY sub.rec_dateupdate DESC
+        ");
+        
+        $collection = collect($result);
+        $withStock = $collection->filter(fn($r) => $r->Stock_akhir > 0);
+        $totalStock = $withStock->sum('Stock_akhir');
+        
+        return response()->json([
+            'sku' => $sku,
+            'rack_prefix' => $rackPrefix,
+            'area_code' => $areaCode,
+            'total_racks' => $collection->count(),
+            'racks_with_stock' => $withStock->count(),
+            'total_stock' => $totalStock,
+            'racks_with_stock_detail' => $withStock->values(),
+            'all_racks' => $result,
+        ]);
+        
+    } catch (\Throwable $e) {
+        return response()->json([
+            'error' => $e->getMessage(),
+        ], 500);
+    }
+});
+
+// Debug route - FULL detail dengan unit bisnis per rack
+Route::get('/debug-stock-full', function () {
+    $sku = request('sku', '612043');
+    $areaCode = request('area', 'TGU0008');
+    
+    try {
+        // Get rack mapping for this area
+        $areaRackMapping = config('warehouse.area_rack_prefix', []);
+        $rackPrefixes = $areaRackMapping[$areaCode] ?? [];
+        
+        // Build rack condition
+        $rackConditions = '';
+        if (!empty($rackPrefixes)) {
+            $rackConditions = collect($rackPrefixes)
+                ->map(fn($prefix) => "rack.ms_rack_code LIKE '" . str_replace("'", "''", $prefix) . "%'")
+                ->implode(' OR ');
+        }
+        
+        // Query dengan unit_bisnis per rack
+        $sql = "
+            SELECT 
+                sub.ms_rack_code,
+                sub.Stock_akhir,
+                sub.unit_bisnis,
+                sub.rec_dateupdate
+            FROM (
+                SELECT
+                    rack.ms_rack_code,
+                    rack.Stock_akhir,
+                    rack.unit_bisnis,
+                    rack.rec_dateupdate,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_rack_code, rack.unit_bisnis
+                        ORDER BY rack.rec_dateupdate DESC
+                    ) AS RN
+                FROM TGU_tr_inv_main_mutasi_rack rack
+                INNER JOIN tgu_ms_rack_internal ri 
+                    ON rack.ms_rack_code = ri.rack_internal_code
+                WHERE rack.ms_rack_code != 'Transit'
+                  " . ($rackConditions ? "AND ({$rackConditions})" : "") . "
+                  AND rack.ms_product_business_order_code = '{$sku}'
+                  AND rack.rec_areacode = '{$areaCode}'
+                  AND ri.rack_active != 0
+                  AND ri.rack_branch = '{$areaCode}'
+            ) sub
+            WHERE sub.RN = 1
+            ORDER BY sub.unit_bisnis, sub.ms_rack_code
+        ";
+        
+        $result = DB::connection('sqlsrv_tgu')->select($sql);
+        $collection = collect($result);
+        
+        // Group by unit bisnis
+        $byUnitBisnis = $collection->groupBy('unit_bisnis')->map(function ($items, $unit) {
+            return [
+                'unit_bisnis' => $unit,
+                'total_stock' => $items->sum('Stock_akhir'),
+                'rack_count' => $items->count(),
+                'racks' => $items->map(fn($r) => [
+                    'rack' => $r->ms_rack_code,
+                    'stock' => $r->Stock_akhir,
+                    'updated' => $r->rec_dateupdate,
+                ])->values(),
+            ];
+        });
+        
+        // Summary Heinz & Heinz Project
+        $heinzTotal = $byUnitBisnis->get('Heinz')['total_stock'] ?? 0;
+        $heinzProjectTotal = $byUnitBisnis->get('Heinz Project')['total_stock'] ?? 0;
+        
+        return response()->json([
+            'sku' => $sku,
+            'area_code' => $areaCode,
+            'rack_prefixes' => $rackPrefixes,
+            'summary' => [
+                'heinz' => $heinzTotal,
+                'heinz_project' => $heinzProjectTotal,
+                'other_units' => $byUnitBisnis->except(['Heinz', 'Heinz Project'])->keys()->values(),
+            ],
+            'by_unit_bisnis' => $byUnitBisnis->values(),
+            'raw_count' => $collection->count(),
+        ]);
+        
+    } catch (\Throwable $e) {
+        return response()->json([
+            'error' => $e->getMessage(),
+        ], 500);
+    }
+});
+
 Route::get('/test-insert', function () {
     try {
         // Test INSERT permission

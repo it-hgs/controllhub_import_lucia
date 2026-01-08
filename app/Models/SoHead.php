@@ -74,6 +74,9 @@ class SoHead extends Model
         'is_business_name_valid',
         'is_sku_valid',
         'available_stock',
+        'stock_heinz',
+        'stock_heinz_project',
+        'preferred_unit_bisnis',
         'rec_areacode',
         'rec_comcode',
     ];

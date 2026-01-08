@@ -5,6 +5,7 @@ namespace App\Filament\Resources\SoHeads\Tables;
 use App\Filament\Imports\SoHeadImporter;
 use Filament\Actions\Action;
 use Filament\Actions\BulkActionGroup;
+use Filament\Tables\Actions\BulkAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ImportAction;
@@ -24,6 +25,12 @@ class SoHeadsTable
     {
         return $table
             ->modifyQueryUsing(function (\Illuminate\Database\Eloquent\Builder $query) {
+                // Hide sent records from table (only show pending and failed)
+                $query->where(function ($q) {
+                    $q->whereNull('upload_status')
+                      ->orWhere('upload_status', '!=', 'sent');
+                });
+                
                 // Prioritize invalid records (0) at the top. 
                 // is_retailer_valid: 0=invalid, 1=valid, null=unchecked
                 // is_business_name_valid: 0=invalid, 1=valid, null=unchecked
@@ -199,17 +206,42 @@ class SoHeadsTable
                     ->searchable(),
 
 
+                TextColumn::make('stock_heinz')
+                    ->label('Stok Heinz')
+                    ->numeric()
+                    ->badge()
+                    ->sortable()
+                    ->color(function ($state, $record) {
+                        if ($state === null) return 'gray';
+                        if ($state <= 0) return 'danger';
+                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
+                        return 'success';
+                    })
+                    ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok Heinz: {$state}"),
+
+                TextColumn::make('stock_heinz_project')
+                    ->label('Stok Heinz Project')
+                    ->numeric()
+                    ->badge()
+                    ->sortable()
+                    ->color(function ($state, $record) {
+                        if ($state === null) return 'gray';
+                        if ($state <= 0) return 'danger';
+                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
+                        return 'success';
+                    })
+                    ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok Heinz Project: {$state}"),
+
                 TextColumn::make('available_stock')
                     ->label('Stok Tersedia')
                     ->numeric()
+                    ->badge()
                     ->sortable()
+                    ->placeholder('-')
                     ->color(function ($state, $record) {
-                        if ($state === null)
-                            return null;
-                        if ($state <= 0)
-                            return 'danger';
-                        if ($record->order_quantity && $state < $record->order_quantity)
-                            return 'warning';
+                        if ($state === null) return 'gray';
+                        if ($state <= 0) return 'danger';
+                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
                         return 'success';
                     })
                     ->tooltip(function ($state, $record) {
@@ -222,6 +254,20 @@ class SoHeadsTable
                         }
                         return "Stok mencukupi: {$state}";
                     }),
+
+                TextColumn::make('preferred_unit_bisnis')
+                    ->label('Unit Bisnis')
+                    ->badge()
+                    ->color(fn(?string $state): string => match ($state) {
+                        'Heinz Project' => 'success',
+                        'Heinz' => 'warning',
+                        'Multi' => 'info',
+                        'Trading' => 'gray',
+                        default => 'gray',
+                    })
+                    ->placeholder('Default (Heinz)')
+                    ->sortable()
+                    ->searchable(),
 
                 TextColumn::make('upload_status')
                     ->label('Upload')
@@ -560,69 +606,138 @@ class SoHeadsTable
                             try {
                                 // Build rack filter condition
                                 $rackConditions = collect($rackPrefixes)
-                                    ->map(fn($prefix) => "ms_rack_code LIKE '" . str_replace("'", "''", $prefix) . "%'")
+                                    ->map(fn($prefix) => "rack.ms_rack_code LIKE '" . str_replace("'", "''", $prefix) . "%'")
                                     ->implode(' OR ');
 
                                 $skuList = $skuCodes->map(fn($v) => "'" . str_replace("'", "''", $v) . "'")->implode(',');
 
-                                $sql = "
+                                // Priority unit_bisnis: Heinz Project first, then fallback to others
+                                $unitBisnisPriority = ['Heinz Project', 'Heinz', 'Multi', 'Trading'];
+                                
+                                $baseQuery = "
                                     SELECT 
-                                        ms_product_business_order_code,
-                                        SUM(Stock_akhir) as total_stock
+                                        sub.ms_product_business_order_code,
+                                        SUM(sub.Stock_akhir) as total_stock
                                     FROM (
                                         SELECT
-                                            ms_product_business_order_code,
-                                            ms_rack_code,
-                                            Stock_akhir,
+                                            rack.ms_product_business_code,
+                                            rack.ms_product_business_order_code,
+                                            rack.ms_rack_code,
+                                            rack.Stock_akhir,
                                             ROW_NUMBER() OVER (
-                                                PARTITION BY ms_product_business_order_code, ms_rack_code
-                                                ORDER BY rec_dateupdate DESC
+                                                PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_rack_code
+                                                ORDER BY rack.rec_dateupdate DESC
                                             ) AS RN
-                                        FROM TGU_tr_inv_main_mutasi_rack
-                                        WHERE ms_rack_code != 'Transit'
+                                        FROM TGU_tr_inv_main_mutasi_rack rack
+                                        INNER JOIN tgu_ms_rack_internal ri 
+                                            ON rack.ms_rack_code = ri.rack_internal_code
+                                        WHERE rack.ms_rack_code != 'Transit'
                                           AND ({$rackConditions})
-                                          AND ms_product_business_order_code IN ({$skuList})
+                                          AND rack.ms_product_business_order_code IN ({$skuList})
+                                          AND rack.rec_areacode = '{$areaCode}'
+                                          AND UPPER(rack.unit_bisnis) = :unitBisnis
+                                          AND ri.rack_active != 0
+                                          AND ri.rack_branch = '{$areaCode}'
                                     ) sub
-                                    WHERE RN = 1 AND Stock_akhir > 0
-                                    GROUP BY ms_product_business_order_code
+                                    WHERE sub.RN = 1 AND sub.Stock_akhir > 0
+                                    GROUP BY sub.ms_product_business_order_code
                                 ";
 
-                                // Debug: Write SQL to file
-                                file_put_contents(
-                                    storage_path('sku_query_debug.txt'),
-                                    date('Y-m-d H:i:s') . " Area: {$areaCode}\nRack Filter: {$rackConditions}\nSQL: {$sql}\n\n",
-                                    FILE_APPEND
-                                );
-
-                                $stockData = collect(\Illuminate\Support\Facades\DB::connection('sqlsrv_tgu')
-                                    ->select($sql))
+                                $stockData = collect();
+                                $stockDataHeinz = collect();
+                                $stockDataHeinzProject = collect();
+                                
+                                // Query untuk Heinz Project (uppercase untuk UPPER() comparison)
+                                $sqlHeinzProject = str_replace(':unitBisnis', "'HEINZ PROJECT'", $baseQuery);
+                                $stockDataHeinzProject = collect(\Illuminate\Support\Facades\DB::connection('sqlsrv_tgu')
+                                    ->select($sqlHeinzProject))
+                                    ->keyBy(fn($item) => strtolower(trim($item->ms_product_business_order_code)));
+                                
+                                // Query untuk Heinz (uppercase untuk UPPER() comparison)
+                                $sqlHeinz = str_replace(':unitBisnis', "'HEINZ'", $baseQuery);
+                                $stockDataHeinz = collect(\Illuminate\Support\Facades\DB::connection('sqlsrv_tgu')
+                                    ->select($sqlHeinz))
                                     ->keyBy(fn($item) => strtolower(trim($item->ms_product_business_order_code)));
 
-                                // Update each record in this area
-                                foreach ($soRecords as $so) {
-                                    $sku = strtolower(trim($so->principal_stock_keeping_unit ?? ''));
-
-                                    if (empty($sku)) {
-                                        $so->update(['is_sku_valid' => null, 'available_stock' => null]);
-                                        continue;
+                                // GROUP BY SO NUMBER - untuk menentukan unit bisnis per SO
+                                $recordsBySoNumber = $soRecords->groupBy('so_number');
+                                
+                                foreach ($recordsBySoNumber as $soNumber => $soRows) {
+                                    // First pass: collect stock data for all SKUs in this SO
+                                    $soHasHeinzProjectStock = false;
+                                    $skuStockData = [];
+                                    
+                                    foreach ($soRows as $so) {
+                                        $sku = strtolower(trim($so->principal_stock_keeping_unit ?? ''));
+                                        if (empty($sku)) continue;
+                                        
+                                        $stockHeinzProject = $stockDataHeinzProject->get($sku);
+                                        $stockHeinz = $stockDataHeinz->get($sku);
+                                        
+                                        $heinzProjectValue = $stockHeinzProject ? (int) $stockHeinzProject->total_stock : 0;
+                                        $heinzValue = $stockHeinz ? (int) $stockHeinz->total_stock : 0;
+                                        
+                                        // Cek apakah SKU ini punya stok di Heinz Project
+                                        if ($heinzProjectValue > 0) {
+                                            $soHasHeinzProjectStock = true;
+                                        }
+                                        
+                                        $skuStockData[$so->id] = [
+                                            'heinz_project' => $heinzProjectValue,
+                                            'heinz' => $heinzValue,
+                                        ];
                                     }
+                                    
+                                    // Tentukan unit bisnis untuk seluruh SO
+                                    // Jika ANY SKU punya stok di Heinz Project → semua ikut Heinz Project
+                                    $soUnitBisnis = $soHasHeinzProjectStock ? 'Heinz Project' : 'Heinz';
+                                    
+                                    // Second pass: update each record with the unified unit bisnis
+                                    foreach ($soRows as $so) {
+                                        $sku = strtolower(trim($so->principal_stock_keeping_unit ?? ''));
+                                        
+                                        if (empty($sku)) {
+                                            $so->update([
+                                                'is_sku_valid' => null, 
+                                                'available_stock' => null,
+                                                'stock_heinz' => null,
+                                                'stock_heinz_project' => null,
+                                            ]);
+                                            continue;
+                                        }
+                                        
+                                        $stockData = $skuStockData[$so->id] ?? ['heinz_project' => 0, 'heinz' => 0];
+                                        $heinzProjectValue = $stockData['heinz_project'];
+                                        $heinzValue = $stockData['heinz'];
+                                        
+                                        // Available stock: prioritas unit bisnis SO, tapi fallback jika 0
+                                        // Ini agar item tetap bisa dikirim walaupun stok di unit bisnis prioritas = 0
+                                        if ($soUnitBisnis === 'Heinz Project') {
+                                            // Prioritas Heinz Project, fallback ke Heinz jika 0
+                                            $availableStock = $heinzProjectValue > 0 ? $heinzProjectValue : $heinzValue;
+                                        } else {
+                                            // Prioritas Heinz, fallback ke Heinz Project jika 0
+                                            $availableStock = $heinzValue > 0 ? $heinzValue : $heinzProjectValue;
+                                        }
+                                        
+                                        $isValid = ($heinzProjectValue > 0 || $heinzValue > 0);
 
-                                    $stockInfo = $stockData->get($sku);
-                                    $isValid = $stockInfo !== null;
-                                    $availableStock = $stockInfo ? (int) $stockInfo->total_stock : 0;
+                                        $updates = [
+                                            'is_sku_valid' => $isValid,
+                                            'available_stock' => $availableStock,
+                                            'stock_heinz' => $heinzValue,
+                                            'stock_heinz_project' => $heinzProjectValue,
+                                            'preferred_unit_bisnis' => $soUnitBisnis,
+                                        ];
 
-                                    $updates = [
-                                        'is_sku_valid' => $isValid,
-                                        'available_stock' => $availableStock,
-                                    ];
+                                        if (!$isValid) {
+                                            $errors[] = $so->principal_stock_keeping_unit;
+                                            $msgAppend = " SKU {$so->principal_stock_keeping_unit} tidak tersedia di stok area {$areaCode}.";
+                                            $updates['upload_message'] = trim(($so->upload_message ?? '') . $msgAppend);
+                                        }
 
-                                    if (!$isValid) {
-                                        $errors[] = $so->principal_stock_keeping_unit;
-                                        $msgAppend = " SKU {$so->principal_stock_keeping_unit} tidak tersedia di stok area {$areaCode}.";
-                                        $updates['upload_message'] = trim(($so->upload_message ?? '') . $msgAppend);
+                                        $so->update($updates);
                                     }
-
-                                    $so->update($updates);
                                 }
 
                             } catch (\Throwable $e) {
@@ -692,13 +807,262 @@ class SoHeadsTable
                         ])
                         ->chunkSize(500)
                         ->maxRows(15000),
+                        
+                    Action::make('sendAllPending')
+                        ->label('Kirim Semua ke RCM')
+                        ->icon('heroicon-o-paper-airplane')
+                        ->color('warning')
+                        ->modalHeading('Kirim Semua SO Pending ke RCM?')
+                        ->modalDescription('Semua SO yang sudah divalidasi akan dikirim ke database RCM dengan area yang dipilih.')
+                        ->form([
+                            \Filament\Forms\Components\Select::make('rec_areacode')
+                                ->label('Pilih Area Tujuan RCM')
+                                ->options(function () {
+                                    $allowedAreas = array_keys(config('warehouse.area_rack_prefix', []));
+                                    try {
+                                        return \App\Models\SqlServer\MsCabang::query()
+                                            ->select('cab_code', 'cab_desc')
+                                            ->whereIn('cab_code', $allowedAreas)
+                                            ->orderBy('cab_desc')
+                                            ->get()
+                                            ->mapWithKeys(fn($item) => [
+                                                $item->cab_code => $item->cab_code . ' - ' . $item->cab_desc
+                                            ])
+                                            ->toArray();
+                                    } catch (\Throwable $e) {
+                                        return config('warehouse.area_options', []);
+                                    }
+                                })
+                                ->required()
+                                ->native(false)
+                                ->searchable()
+                                ->helperText('Area yang akan digunakan untuk semua SO yang dikirim'),
+                        ])
+                        ->action(function (array $data, \Livewire\Component $livewire) {
+                            $forcedAreaCode = $data['rec_areacode'] ?? null;
+                            $userId = Auth::id();
+                            $pendingSO = \App\Models\SoHead::where('user_id', $userId)
+                                ->where('upload_status', 'pending')
+                                ->whereNotNull('rec_areacode')
+                                ->where('is_sku_valid', true)
+                                ->get();
+                            
+                            if ($pendingSO->isEmpty()) {
+                                Notification::make()
+                                    ->title('Tidak ada SO valid untuk dikirim')
+                                    ->body('Pastikan SO sudah divalidasi.')
+                                    ->warning()
+                                    ->send();
+                                return;
+                            }
+                            
+                            /** @var \App\Services\SoSyncService $service */
+                            $service = app(\App\Services\SoSyncService::class);
+                            $result = $service->syncMultiple($pendingSO->pluck('id')->toArray(), $forcedAreaCode);
+                            
+                            Notification::make()
+                                ->title('Kirim Semua Selesai')
+                                ->body("Berhasil: {$result['success']}, Gagal: {$result['failed']}")
+                                ->success()
+                                ->send();
+                        }),
             ])
             ->recordActions([
                 ViewAction::make(),
                 EditAction::make(),
+                Action::make('sendOne')
+                    ->label('Kirim ke RCM')
+                    ->icon('heroicon-m-arrow-up-tray')
+                    ->color('success')
+                    ->visible(fn (\App\Models\SoHead $record) => $record->upload_status !== 'sent')
+                    ->form([
+                        \Filament\Forms\Components\Select::make('rec_areacode')
+                            ->label('Pilih Area Tujuan RCM')
+                            ->options(function () {
+                                $allowedAreas = array_keys(config('warehouse.area_rack_prefix', []));
+                                try {
+                                    return \App\Models\SqlServer\MsCabang::query()
+                                        ->select('cab_code', 'cab_desc')
+                                        ->whereIn('cab_code', $allowedAreas)
+                                        ->orderBy('cab_desc')
+                                        ->get()
+                                        ->mapWithKeys(fn($item) => [
+                                            $item->cab_code => $item->cab_code . ' - ' . $item->cab_desc
+                                        ])
+                                        ->toArray();
+                                } catch (\Throwable $e) {
+                                    return config('warehouse.area_options', []);
+                                }
+                            })
+                            ->required()
+                            ->native(false)
+                            ->searchable()
+                            ->helperText('Area yang akan digunakan untuk pengiriman ke RCM'),
+                    ])
+                    ->action(function (\App\Models\SoHead $record, array $data, \Livewire\Component $livewire) {
+                        $forcedAreaCode = $data['rec_areacode'] ?? null;
+                        
+                        // Notifikasi mulai proses
+                        Notification::make()
+                            ->title('🔄 Memproses...')
+                            ->body("Mengirim SO {$record->so_number} ke RCM...")
+                            ->info()
+                            ->send();
+                        
+                        /** @var \App\Services\SoSyncService $service */
+                        $service = app(\App\Services\SoSyncService::class);
+                        $result = $service->syncToRcm($record, false, $forcedAreaCode);
+                        
+                        if ($result['success']) {
+                            Notification::make()
+                                ->title('✅ Berhasil Dikirim ke RCM')
+                                ->body("SO: {$record->so_number}\nOrder Code: {$result['order_code_h']}\nArea: {$forcedAreaCode}")
+                                ->success()
+                                ->send();
+                        } else {
+                            Notification::make()
+                                ->title('❌ Gagal Mengirim ke RCM')
+                                ->body("SO: {$record->so_number}\nError: {$result['error']}")
+                                ->danger()
+                                ->persistent()
+                                ->send();
+                        }
+                    }),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
+                    \Filament\Actions\BulkAction::make('set_heinz_project')
+                        ->label('Gunakan Heinz Project')
+                        ->icon('heroicon-o-building-office')
+                        ->color('success')
+                        ->requiresConfirmation()
+                        ->modalHeading('Set Unit Bisnis ke Heinz Project')
+                        ->modalDescription('SO yang dipilih akan menggunakan stok dari unit bisnis Heinz Project.')
+                        ->action(function (\Illuminate\Support\Collection $records) {
+                            $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => 'Heinz Project']));
+                            \Filament\Notifications\Notification::make()
+                                ->title('✅ Unit Bisnis Diubah')
+                                ->body(count($records) . ' SO telah diset ke Heinz Project')
+                                ->success()
+                                ->send();
+                        }),
+                    
+                    \Filament\Actions\BulkAction::make('set_heinz')
+                        ->label('Gunakan Heinz')
+                        ->icon('heroicon-o-building-storefront')
+                        ->color('warning')
+                        ->requiresConfirmation()
+                        ->modalHeading('Set Unit Bisnis ke Heinz')
+                        ->modalDescription('SO yang dipilih akan menggunakan stok dari unit bisnis Heinz.')
+                        ->action(function (\Illuminate\Support\Collection $records) {
+                            $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => 'Heinz']));
+                            \Filament\Notifications\Notification::make()
+                                ->title('✅ Unit Bisnis Diubah')
+                                ->body(count($records) . ' SO telah diset ke Heinz')
+                                ->success()
+                                ->send();
+                        }),
+                    
+                    \Filament\Actions\BulkAction::make('reset_unit_bisnis')
+                        ->label('Reset ke Default')
+                        ->icon('heroicon-o-arrow-path')
+                        ->color('gray')
+                        ->requiresConfirmation()
+                        ->modalHeading('Reset Unit Bisnis')
+                        ->modalDescription('Unit bisnis akan di-reset ke default (null).')
+                        ->action(function (\Illuminate\Support\Collection $records) {
+                            $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => null]));
+                            \Filament\Notifications\Notification::make()
+                                ->title('🔄 Unit Bisnis Direset')
+                                ->body(count($records) . ' SO telah dikembalikan ke default')
+                                ->info()
+                                ->send();
+                        }),
+                    
+                    \Filament\Actions\BulkAction::make('sendSelected')
+                        ->label('Kirim yang dipilih ke RCM')
+                        ->icon('heroicon-m-arrow-up-tray')
+                        ->color('success')
+                        ->modalHeading('Kirim SO yang Dipilih ke RCM?')
+                        ->modalDescription('SO yang dipilih dan sudah divalidasi akan dikirim ke database RCM dengan area yang dipilih.')
+                        ->form([
+                            \Filament\Forms\Components\Select::make('rec_areacode')
+                                ->label('Pilih Area Tujuan RCM')
+                                ->options(function () {
+                                    $allowedAreas = array_keys(config('warehouse.area_rack_prefix', []));
+                                    try {
+                                        return \App\Models\SqlServer\MsCabang::query()
+                                            ->select('cab_code', 'cab_desc')
+                                            ->whereIn('cab_code', $allowedAreas)
+                                            ->orderBy('cab_desc')
+                                            ->get()
+                                            ->mapWithKeys(fn($item) => [
+                                                $item->cab_code => $item->cab_code . ' - ' . $item->cab_desc
+                                            ])
+                                            ->toArray();
+                                    } catch (\Throwable $e) {
+                                        return config('warehouse.area_options', []);
+                                    }
+                                })
+                                ->required()
+                                ->native(false)
+                                ->searchable()
+                                ->helperText('Area yang akan digunakan untuk SO yang dipilih'),
+                        ])
+                        ->action(function (\Illuminate\Support\Collection $records, array $data) {
+                            $forcedAreaCode = $data['rec_areacode'] ?? null;
+                            
+                            // Filter only valid records
+                            $validRecords = $records->filter(function ($record) {
+                                return $record->is_sku_valid && $record->upload_status !== 'sent';
+                            });
+                            
+                            if ($validRecords->isEmpty()) {
+                                \Filament\Notifications\Notification::make()
+                                    ->title('⚠️ Tidak ada SO valid')
+                                    ->body('Pastikan SO sudah divalidasi dan belum dikirim.')
+                                    ->warning()
+                                    ->send();
+                                return;
+                            }
+                            
+                            // Notifikasi mulai proses
+                            \Filament\Notifications\Notification::make()
+                                ->title('🔄 Memproses...')
+                                ->body("Mengirim {$validRecords->count()} record ke RCM...")
+                                ->info()
+                                ->send();
+                            
+                            /** @var \App\Services\SoSyncService $service */
+                            $service = app(\App\Services\SoSyncService::class);
+                            $result = $service->syncMultiple($validRecords->pluck('id')->toArray(), $forcedAreaCode);
+                            
+                            // Notifikasi hasil detail
+                            $successCount = $result['success'] ?? 0;
+                            $failedCount = $result['failed'] ?? 0;
+                            $headsCreated = $result['heads_created'] ?? 0;
+                            $detailsCreated = $result['details_created'] ?? 0;
+                            $productsCreated = $result['products_created'] ?? 0;
+                            
+                            if ($failedCount > 0 && !empty($result['errors'])) {
+                                $errorList = collect($result['errors'])->take(3)->map(fn($e) => "• {$e['so_number']}: {$e['error']}")->implode("\n");
+                                \Filament\Notifications\Notification::make()
+                                    ->title('❌ Beberapa SO Gagal')
+                                    ->body("Gagal: {$failedCount}\n\n{$errorList}")
+                                    ->danger()
+                                    ->persistent()
+                                    ->send();
+                            }
+                            
+                            if ($successCount > 0) {
+                                \Filament\Notifications\Notification::make()
+                                    ->title('✅ Kirim ke RCM Berhasil')
+                                    ->body("HEAD: {$headsCreated} | DETAIL: {$detailsCreated} | PRODUCT: {$productsCreated}\n\nTotal Records Sukses: {$successCount}")
+                                    ->success()
+                                    ->send();
+                            }
+                        }),
+                    
                     DeleteBulkAction::make(),
                 ]),
             ]);

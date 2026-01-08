@@ -15,5 +15,5 @@ class ProductBusiness extends Model
     public $incrementing = false;
     protected $keyType = 'string';
 
-    protected $fillable = ['SKU_Business'];
+    protected $fillable = ['SKU_Business', 'Business', 'SKU_Hargajual_pcs'];
 }

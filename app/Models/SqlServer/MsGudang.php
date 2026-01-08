@@ -10,6 +10,11 @@ class MsGudang extends Model
     protected $table = 'TGU_ms_gudang';
     
     public $timestamps = false;
+    
+    protected $primaryKey = 'Gudang_code';
+    public $incrementing = false;
+    protected $keyType = 'string';
 
-    protected $guarded = [];
+    protected $fillable = ['Gudang_code', 'Gudang_desc', 'Gudang_business'];
 }
+
