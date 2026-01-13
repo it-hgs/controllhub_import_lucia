@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class OrdertakeSalesH extends Model
 {
     protected $connection = 'sqlsrv_tgu';
-    protected $table = 'TGU_tr_ordertake_sales_h_SO';
+    protected $table = 'TGU_tr_ordertake_sales_h_import_lucia';
 
     public $timestamps = false;
 

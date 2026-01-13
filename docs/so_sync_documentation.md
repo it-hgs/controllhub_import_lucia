@@ -94,9 +94,107 @@ order_code_h: TGU0011-TOr-202512-0062
 
 ---
 
+## Queue Configuration
+
+SO Import menggunakan queue **terpisah** dari queue default untuk menghindari blocking proses lain.
+
+### Konfigurasi Queue di Importer
+
+```php
+// app/Filament/Imports/SoHeadImporter.php
+public function getJobConnection(): ?string
+{
+    return 'database';  // Menggunakan database queue
+}
+
+public function getJobQueue(): ?string
+{
+    return 'imports';   // Queue name khusus untuk import
+}
+
+public function getJobRetryUntil(): ?CarbonInterface
+{
+    return now()->addMinutes(30);  // Retry sampai 30 menit
+}
+```
+
+### Menjalankan Queue Worker
+
+#### Local Development
+
+```bash
+# Jalankan queue untuk default saja
+php artisan queue:work database --queue=default
+
+# Jalankan queue untuk imports saja (SO Import)
+php artisan queue:work database --queue=imports
+
+# Atau gabung keduanya
+php artisan queue:work database --queue=default,imports
+```
+
+#### Production/VPS dengan Supervisor
+
+Buat file config di `/etc/supervisor/conf.d/dome-worker.conf`:
+
+```ini
+[program:dome-queue-default]
+process_name=%(program_name)s_%(process_num)02d
+command=php /var/www/dome/artisan queue:work database --queue=default --sleep=3 --tries=3 --max-time=3600
+autostart=true
+autorestart=true
+stopasgroup=true
+killasgroup=true
+numprocs=1
+user=www-data
+redirect_stderr=true
+stdout_logfile=/var/www/dome/storage/logs/queue-default.log
+
+[program:dome-queue-imports]
+process_name=%(program_name)s_%(process_num)02d
+command=php /var/www/dome/artisan queue:work database --queue=imports --sleep=3 --tries=3 --max-time=3600
+autostart=true
+autorestart=true
+stopasgroup=true
+killasgroup=true
+numprocs=1
+user=www-data
+redirect_stderr=true
+stdout_logfile=/var/www/dome/storage/logs/queue-imports.log
+```
+
+Kemudian jalankan:
+
+```bash
+sudo supervisorctl reread
+sudo supervisorctl update
+sudo supervisorctl start dome-queue-default:*
+sudo supervisorctl start dome-queue-imports:*
+```
+
+#### Docker (Optional)
+
+Tambahkan service di `docker-compose.yml`:
+
+```yaml
+queue-worker:
+    build: .
+    command: php artisan queue:work database --queue=default,imports --sleep=3 --tries=3
+    depends_on:
+        - postgres
+    volumes:
+        - .:/var/www/html
+    restart: unless-stopped
+```
+
+> ⚠️ **Penting**: Jika hanya menjalankan `php artisan queue:work` tanpa `--queue=imports`, maka job import SO **tidak akan diproses**!
+
+---
+
 ## Files Terkait
 
 -   `app/Services/SoSyncService.php`
 -   `app/Models/SqlServer/OrdertakeSalesH.php`
 -   `app/Models/SqlServer/OrdertakeSalesD.php`
 -   `app/Models/SqlServer/OrdertakeProdD.php`
+-   `app/Filament/Imports/SoHeadImporter.php`

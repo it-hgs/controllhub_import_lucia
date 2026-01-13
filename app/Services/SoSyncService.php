@@ -247,29 +247,27 @@ class SoSyncService
                                         ->first();
                                     
                                     if (!$existingProduct) {
-                                        // Get price from tgu_ms_product_Business based on SKU and Business
+                                        // Get price from TGU_ms_product_price based on SKU and Branch
                                         $skuCode = $row->principal_stock_keeping_unit ?? '';
                                         $orderQty = (int) ($row->order_quantity ?? 0);
                                         
                                         // Debug: Log qty value
                                         \Illuminate\Support\Facades\Log::info("Product sync - SKU: {$skuCode}, order_quantity from CSV: " . ($row->order_quantity ?? 'NULL') . ", parsed orderQty: {$orderQty}");
                                         
-                                        // Lookup price from ProductBusiness
+                                        // Lookup price from ProductPrice (latest by rec_dateupdate)
                                         $pricePerPcs = 0;
                                         try {
                                             // Log lookup attempt
-                                            \Illuminate\Support\Facades\Log::info("Price lookup for SKU: {$skuCode}, Business: {$businessUnitStr}");
+                                            \Illuminate\Support\Facades\Log::info("Price lookup for SKU: {$skuCode}, Branch: {$forcedAreaCode}");
                                             
-                                            // Case-insensitive comparison for Business
-                                            $productBusiness = \App\Models\SqlServer\ProductBusiness::where('SKU_Business', $skuCode)
-                                                ->whereRaw('UPPER(Business) = ?', [strtoupper($businessUnitStr)])
-                                                ->first();
+                                            // Get latest price by rec_dateupdate for SKU + Branch
+                                            $productPrice = \App\Models\SqlServer\ProductPrice::getLatestPrice($skuCode, $forcedAreaCode);
                                             
-                                            if ($productBusiness) {
-                                                $pricePerPcs = (float) ($productBusiness->SKU_Hargajual_pcs ?? 0);
+                                            if ($productPrice) {
+                                                $pricePerPcs = (float) ($productPrice->Price_pcs ?? 0);
                                                 \Illuminate\Support\Facades\Log::info("Price found: {$pricePerPcs}");
                                             } else {
-                                                \Illuminate\Support\Facades\Log::warning("No price found for SKU: {$skuCode}, Business: {$businessUnitStr}");
+                                                \Illuminate\Support\Facades\Log::warning("No price found for SKU: {$skuCode}, Branch: {$forcedAreaCode}");
                                             }
                                         } catch (\Throwable $e) {
                                             \Illuminate\Support\Facades\Log::error("Price lookup error: " . $e->getMessage());

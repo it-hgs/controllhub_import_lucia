@@ -138,6 +138,45 @@ Table ms_cabang {
   Note: 'Area master - provides rec_comcode'
 }
 
+Table TGU_ms_product_price {
+  SKU_code varchar(100) [pk]
+  SKU_Supplier varchar(100) [note: 'Matched with principal_stock_keeping_unit']
+  Branch varchar(50) [note: 'Matched with rec_areacode']
+  Supplier_code varchar(50)
+  Price_pcs money [note: 'Used for order_price calculation']
+  Price_ctn money
+  LowestPrice money
+  HighPrice money
+  AveragePrice money
+  RetailPrice money
+  principal_code varchar(50)
+  MsStatusPrice varchar(50)
+  rec_status int
+  rec_dateupdate datetime [note: 'Get latest by this column']
+  
+  Note: 'Price master - provides Price_pcs for SO sync. Lookup by SKU_Supplier + Branch, get latest by rec_dateupdate'
+}
+
+Table TGU_tr_inv_main_mutasi_rack {
+  ms_product_business_code varchar(50)
+  ms_product_business_order_code varchar(100) [note: 'Matched with principal_stock_keeping_unit']
+  ms_rack_code varchar(50) [note: 'Filtered by area_rack_prefix config']
+  Stock_akhir int [note: 'Used for available_stock validation']
+  unit_bisnis varchar(50) [note: 'Heinz Project / Heinz']
+  rec_areacode varchar(50)
+  rec_dateupdate datetime [note: 'Get latest by ROW_NUMBER OVER PARTITION']
+  
+  Note: 'Stock/Inventory table - used to validate available_stock per SKU per area during SO validation'
+}
+
+Table tgu_ms_rack_internal {
+  rack_internal_code varchar(50) [pk, note: 'Joined with ms_rack_code']
+  rack_active int [note: 'Must be != 0']
+  rack_branch varchar(50) [note: 'Matched with rec_areacode']
+  
+  Note: 'Rack master - used to filter active racks per branch'
+}
+
 // =============================================
 // SYNC FLOW VISUALIZATION
 // =============================================
