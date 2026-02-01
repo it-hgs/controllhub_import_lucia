@@ -22,7 +22,7 @@ class SoHead extends Model
 
     public function tapActivity(Activity $activity, string $eventName): void
     {
-        $props = $activity->properties->toArray();
+        $props = optional($activity)->properties?->toArray() ?? [];
         $props = array_merge($props, [
             'ip' => request()->ip(),
             'user_agent' => request()->userAgent(),
@@ -73,17 +73,34 @@ class SoHead extends Model
         'is_retailer_valid',
         'is_business_name_valid',
         'is_sku_valid',
+        'is_special_retailer',
         'available_stock',
         'stock_heinz',
         'stock_heinz_project',
+        'stock_multi',
+        'stock_trading',
+        'stock_dai',
+        'stock_japfa',
+        'stock_unilever',
+        'stock_gain_yum',
+        'stock_bukamart',
+        'stock_mitra_bukalapak',
+        'stock_by_unit_bisnis',
         'preferred_unit_bisnis',
         'rec_areacode',
         'rec_comcode',
+        // Approval columns
+        'approval_status',
+        'so_approval_id',
+        'approved_by',
+        'approved_at',
+        'rejection_reason',
     ];
 
     protected $casts = [
         'so_date' => 'date',
         'uploaded_at' => 'datetime',
+        'approved_at' => 'datetime',
 
         'order_quantity' => 'integer',
         'confirmed_quantity' => 'integer',
@@ -102,7 +119,75 @@ class SoHead extends Model
 
         'is_retailer_valid' => 'boolean',
         'is_sku_valid' => 'boolean',
+        
+        'stock_by_unit_bisnis' => 'array',
     ];
+
+    /**
+     * Unit Bisnis yang aktif untuk tracking stock
+     */
+    public const UNIT_BISNIS_LIST = [
+        'HEINZ' => 'Heinz',
+        'HEINZ PROJECT' => 'Heinz Project',
+        'MULTI' => 'Multi',
+        'TRADING' => 'Trading',
+        'DAI' => 'DAI',
+        'JAPFA' => 'Japfa',
+        'UNILEVER' => 'Unilever',
+        'GAIN YUM' => 'Gain Yum',
+        'BUKAMART' => 'BukaMart',
+        'MITRA BUKALAPAK' => 'Mitra Bukalapak',
+    ];
+
+    /**
+     * Mapping unit bisnis ke kolom stock
+     */
+    public const UNIT_BISNIS_COLUMN_MAP = [
+        'HEINZ' => 'stock_heinz',
+        'HEINZ PROJECT' => 'stock_heinz_project',
+        'MULTI' => 'stock_multi',
+        'TRADING' => 'stock_trading',
+        'DAI' => 'stock_dai',
+        'JAPFA' => 'stock_japfa',
+        'UNILEVER' => 'stock_unilever',
+        'GAIN YUM' => 'stock_gain_yum',
+        'BUKAMART' => 'stock_bukamart',
+        'MITRA BUKALAPAK' => 'stock_mitra_bukalapak',
+    ];
+
+    /**
+     * Get stock for a specific unit bisnis
+     */
+    public function getStockForUnitBisnis(string $unitBisnis): ?int
+    {
+        $key = strtoupper($unitBisnis);
+        $column = self::UNIT_BISNIS_COLUMN_MAP[$key] ?? null;
+        
+        if ($column && isset($this->{$column})) {
+            return $this->{$column};
+        }
+        
+        // Fallback to JSON column
+        $stockData = $this->stock_by_unit_bisnis ?? [];
+        return $stockData[$key] ?? null;
+    }
+
+    /**
+     * Get the best available unit bisnis based on stock
+     */
+    public function getBestUnitBisnis(): ?string
+    {
+        $priority = ['HEINZ PROJECT', 'HEINZ', 'MULTI', 'TRADING', 'DAI', 'JAPFA', 'UNILEVER', 'GAIN YUM', 'BUKAMART', 'MITRA BUKALAPAK'];
+        
+        foreach ($priority as $ub) {
+            $stock = $this->getStockForUnitBisnis($ub);
+            if ($stock !== null && $stock > 0) {
+                return self::UNIT_BISNIS_LIST[$ub] ?? $ub;
+            }
+        }
+        
+        return null;
+    }
 
     /**
      * Relationship to User
@@ -110,6 +195,22 @@ class SoHead extends Model
     public function user()
     {
         return $this->belongsTo(\App\Models\User::class);
+    }
+
+    /**
+     * Relationship to SoApproval (jika SO membutuhkan approval)
+     */
+    public function soApproval()
+    {
+        return $this->belongsTo(\App\Models\SoApproval::class);
+    }
+
+    /**
+     * Relationship to User yang approve/reject
+     */
+    public function approver()
+    {
+        return $this->belongsTo(\App\Models\User::class, 'approved_by');
     }
 
     /**
@@ -128,5 +229,59 @@ class SoHead extends Model
     public function scopeFailed($query)
     {
         return $query->where('upload_status', 'failed');
+    }
+
+    // Approval Status Constants
+    public const APPROVAL_PENDING = 'pending';
+    public const APPROVAL_SENT = 'sent';
+    public const APPROVAL_PENDING_APPROVAL = 'pending_approval';
+    public const APPROVAL_APPROVED = 'approved';
+    public const APPROVAL_REJECTED = 'rejected';
+
+    /**
+     * Scope untuk filter by approval status
+     */
+    public function scopeApprovalPending($query)
+    {
+        return $query->where('approval_status', self::APPROVAL_PENDING);
+    }
+
+    public function scopeNeedsApproval($query)
+    {
+        return $query->where('approval_status', self::APPROVAL_PENDING_APPROVAL);
+    }
+
+    public function scopeApproved($query)
+    {
+        return $query->where('approval_status', self::APPROVAL_APPROVED);
+    }
+
+    public function scopeRejected($query)
+    {
+        return $query->where('approval_status', self::APPROVAL_REJECTED);
+    }
+
+    /**
+     * Check if SO needs approval (over credit limit)
+     */
+    public function needsApproval(): bool
+    {
+        return $this->approval_status === self::APPROVAL_PENDING_APPROVAL;
+    }
+
+    /**
+     * Check if SO is approved
+     */
+    public function isApproved(): bool
+    {
+        return $this->approval_status === self::APPROVAL_APPROVED;
+    }
+
+    /**
+     * Check if SO is rejected
+     */
+    public function isRejected(): bool
+    {
+        return $this->approval_status === self::APPROVAL_REJECTED;
     }
 }

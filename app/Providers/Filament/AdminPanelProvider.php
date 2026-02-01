@@ -54,7 +54,7 @@ class AdminPanelProvider extends PanelProvider
             ->pages([
                 Dashboard::class,
             ])
-            ->spa()
+            // ->spa()
             ->plugins([
                 AuthUIEnhancerPlugin::make()
                     ->showEmptyPanelOnMobile(false)
@@ -68,6 +68,7 @@ class AdminPanelProvider extends PanelProvider
                     ->navigationLabel('Role & Permissions'),
             ])
              ->navigationGroups([
+                 'Finance',
                  'Import',
                  'History',
                  'App Settings',

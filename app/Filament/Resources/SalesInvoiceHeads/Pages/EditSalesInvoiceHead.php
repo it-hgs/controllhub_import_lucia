@@ -37,17 +37,19 @@ class EditSalesInvoiceHead extends EditRecord
 
         $isRetailerValid = (bool) $retailer;
         $isTermsValid = false;
+        $storeType = 'Unknown';
 
         if ($retailer) {
-            // 2. Validate Terms
-            $attr = trim((string) $retailer->sales_attribute);
-            $normalizedAttr = strtolower($attr);
+            // 2. Get store type from accessor
+            $storeType = $retailer->store_type;
             $terms = $record->terms;
 
-            if (in_array($normalizedAttr, ['cash', 'tunai', '0'])) {
+            // 3. Validate Terms based on store type
+            if ($storeType === 'Cash') {
                 $isTermsValid = ($terms == 0);
-            } elseif (in_array($normalizedAttr, ['credit', 'kredit', 'tempo']) || in_array($normalizedAttr, array_map('strval', range(1, 12)))) {
-                $isTermsValid = ($terms != 0);
+            } elseif ($storeType === 'Credit') {
+                // Credit stores can have both cash (0) or credit (>0) terms
+                $isTermsValid = true;
             } else {
                 $isTermsValid = false;
             }
@@ -61,18 +63,23 @@ class EditSalesInvoiceHead extends EditRecord
         if ($isRetailerValid && $isTermsValid) {
             \Filament\Notifications\Notification::make()
                 ->title('Data Valid')
-                ->body('Data toko dan terms berhasil divalidasi ulang.')
+                ->body("Data toko ({$storeType}) dan terms berhasil divalidasi ulang.")
                 ->success()
                 ->send()
                 ->sendToDatabase(auth()->user());
         } else {
+            $reason = [];
+            if (!$isRetailerValid) $reason[] = 'Kode toko tidak ditemukan';
+            if (!$isTermsValid) $reason[] = "Terms tidak sesuai tipe toko ({$storeType})";
+            
             \Filament\Notifications\Notification::make()
                 ->title('Data Masih Invalid')
-                ->body('Cek kembali kode toko atau terms.')
+                ->body(implode('. ', $reason) . '.')
                 ->warning()
                 ->send()
                 ->sendToDatabase(auth()->user());
         }
+
 
         $this->dispatch('refreshStats');
     }

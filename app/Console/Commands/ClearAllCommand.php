@@ -12,14 +12,31 @@ class ClearAllCommand extends Command
 
     public function handle()
     {
-        $this->info('Membersihkan cache...');
+        $this->info('🧹 Membersihkan semua cache sistem...');
+        $this->newLine();
 
-        Artisan::call('cache:clear');
-        Artisan::call('config:clear');
-        Artisan::call('route:clear');
-        Artisan::call('view:clear');
-        Artisan::call('optimize:clear');
+        $commands = [
+            'cache:clear' => 'Application cache',
+            'config:clear' => 'Configuration cache',
+            'route:clear' => 'Route cache',
+            'view:clear' => 'Compiled views',
+            'event:clear' => 'Cached events',
+            'optimize:clear' => 'Optimization cache',
+        ];
 
+        foreach ($commands as $command => $description) {
+            try {
+                $this->comment("  → Clearing {$description}...");
+                Artisan::call($command);
+                $this->line("    ✔ Done");
+            } catch (\Throwable $e) {
+                $this->error("    ✖ Failed: {$e->getMessage()}");
+            }
+        }
+
+        $this->newLine();
         $this->info('✔ Semua cache berhasil dibersihkan!');
+        
+        return Command::SUCCESS;
     }
 }

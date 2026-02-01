@@ -404,18 +404,19 @@ class SalesInvoiceSyncService
                 $head->update(['is_retailer_valid' => true]);
             }
 
-            // Check Terms
-            $attr = strtolower(trim((string) $retailer->sales_attribute));
+            // Check Terms using store_type accessor
+            $storeType = $retailer->store_type;
             $isValidTerms = false;
             
-            if (in_array($attr, ['cash', 'tunai', '0'])) {
+            if ($storeType === 'Cash') {
                 $isValidTerms = ($head->terms == 0);
-            } elseif (in_array($attr, ['credit', 'kredit', 'tempo']) || in_array($attr, array_map('strval', range(1, 12)))) {
+            } elseif ($storeType === 'Credit') {
                 // Modified Logic: Credit Allows Cash (0) or Credit (>0)
                 $isValidTerms = true;
             } else {
                 $isValidTerms = false;
             }
+
 
             $head->update(['is_terms_valid' => $isValidTerms]);
             

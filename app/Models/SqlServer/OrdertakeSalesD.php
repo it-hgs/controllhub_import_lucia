@@ -7,11 +7,11 @@ use Illuminate\Database\Eloquent\Model;
 class OrdertakeSalesD extends Model
 {
     protected $connection = 'sqlsrv_tgu';
-    protected $table = 'TGU_tr_ordertake_sales_d_import_lucia';
+    protected $table = 'TGU_tr_ordertake_sales_d';
 
     public $timestamps = false;
 
-    protected $primaryKey = 'order_code_d';
+    protected $primaryKey = null;
     public $incrementing = false;
     protected $keyType = 'string';
 
@@ -33,6 +33,7 @@ class OrdertakeSalesD extends Model
         'order_sales_name',
         'order_payment_method',
         'order_business_unit',
+        'import_batch',
     ];
 
     protected $casts = [

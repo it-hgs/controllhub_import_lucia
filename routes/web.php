@@ -28,6 +28,8 @@ Route::get('/test-sqlserver', function () {
     }
 });
 
+
+
 Route::get('/test-mysql', function () {
     try {
         // test query
@@ -324,38 +326,130 @@ Route::get('/debug-stock-latest', function () {
 });
 
 // Debug route - FULL detail dengan unit bisnis per rack
+// Route::get('/debug-stock-full', function () {
+//     $sku = request('sku', '612043');
+//     $areaCode = request('area', 'TGU0008');
+    
+//     try {
+//         // Get rack mapping for this area
+//         $areaRackMapping = config('warehouse.area_rack_prefix', []);
+//         $rackPrefixes = $areaRackMapping[$areaCode] ?? [];
+        
+//         // Build rack condition
+//         $rackConditions = '';
+//         if (!empty($rackPrefixes)) {
+//             $rackConditions = collect($rackPrefixes)
+//                 ->map(fn($prefix) => "rack.ms_rack_code LIKE '" . str_replace("'", "''", $prefix) . "%'")
+//                 ->implode(' OR ');
+//         }
+        
+//         // Query dengan unit_bisnis per rack
+//         $sql = "
+//             SELECT 
+//                 sub.ms_rack_code,
+//                 sub.Stock_akhir,
+//                 sub.unit_bisnis,
+//                 sub.rec_dateupdate
+//             FROM (
+//                 SELECT
+//                     rack.ms_rack_code,
+//                     rack.Stock_akhir,
+//                     rack.unit_bisnis,
+//                     rack.rec_dateupdate,
+//                     ROW_NUMBER() OVER (
+//                         PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_rack_code, rack.unit_bisnis
+//                         ORDER BY rack.rec_dateupdate DESC
+//                     ) AS RN
+//                 FROM TGU_tr_inv_main_mutasi_rack rack
+//                 INNER JOIN tgu_ms_rack_internal ri 
+//                     ON rack.ms_rack_code = ri.rack_internal_code
+//                 WHERE rack.ms_rack_code != 'Transit'
+//                   " . ($rackConditions ? "AND ({$rackConditions})" : "") . "
+//                   AND rack.ms_product_business_order_code = '{$sku}'
+//                   AND rack.rec_areacode = '{$areaCode}'
+//                   AND ri.rack_active != 0
+//                   AND ri.rack_branch = '{$areaCode}'
+//             ) sub
+//             WHERE sub.RN = 1
+//             ORDER BY sub.unit_bisnis, sub.ms_rack_code
+//         ";
+        
+//         $result = DB::connection('sqlsrv_tgu')->select($sql);
+//         $collection = collect($result);
+        
+//         // Group by unit bisnis
+//         $byUnitBisnis = $collection->groupBy('unit_bisnis')->map(function ($items, $unit) {
+//             return [
+//                 'unit_bisnis' => $unit,
+//                 'total_stock' => $items->sum('Stock_akhir'),
+//                 'rack_count' => $items->count(),
+//                 'racks' => $items->map(fn($r) => [
+//                     'rack' => $r->ms_rack_code,
+//                     'stock' => $r->Stock_akhir,
+//                     'updated' => $r->rec_dateupdate,
+//                 ])->values(),
+//             ];
+//         });
+        
+//         // Summary Heinz & Heinz Project
+//         $heinzTotal = $byUnitBisnis->get('Heinz')['total_stock'] ?? 0;
+//         $heinzProjectTotal = $byUnitBisnis->get('Heinz Project')['total_stock'] ?? 0;
+        
+//         return response()->json([
+//             'sku' => $sku,
+//             'area_code' => $areaCode,
+//             'rack_prefixes' => $rackPrefixes,
+//             'summary' => [
+//                 'heinz' => $heinzTotal,
+//                 'heinz_project' => $heinzProjectTotal,
+//                 'other_units' => $byUnitBisnis->except(['Heinz', 'Heinz Project'])->keys()->values(),
+//             ],
+//             'by_unit_bisnis' => $byUnitBisnis->values(),
+//             'raw_count' => $collection->count(),
+//         ]);
+        
+//     } catch (\Throwable $e) {
+//         return response()->json([
+//             'error' => $e->getMessage(),
+//         ], 500);
+//     }
+// });
+
 Route::get('/debug-stock-full', function () {
     $sku = request('sku', '612043');
     $areaCode = request('area', 'TGU0008');
-    
+
     try {
         // Get rack mapping for this area
         $areaRackMapping = config('warehouse.area_rack_prefix', []);
         $rackPrefixes = $areaRackMapping[$areaCode] ?? [];
-        
+
         // Build rack condition
         $rackConditions = '';
         if (!empty($rackPrefixes)) {
             $rackConditions = collect($rackPrefixes)
-                ->map(fn($prefix) => "rack.ms_rack_code LIKE '" . str_replace("'", "''", $prefix) . "%'")
+                ->map(fn ($prefix) =>
+                    "rack.ms_rack_code LIKE '" . str_replace("'", "''", $prefix) . "%'"
+                )
                 ->implode(' OR ');
         }
-        
-        // Query dengan unit_bisnis per rack
+
+        // Query TANPA unit_bisnis
         $sql = "
             SELECT 
                 sub.ms_rack_code,
                 sub.Stock_akhir,
-                sub.unit_bisnis,
                 sub.rec_dateupdate
             FROM (
                 SELECT
                     rack.ms_rack_code,
                     rack.Stock_akhir,
-                    rack.unit_bisnis,
                     rack.rec_dateupdate,
                     ROW_NUMBER() OVER (
-                        PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_rack_code, rack.unit_bisnis
+                        PARTITION BY 
+                            rack.ms_product_business_code,
+                            rack.ms_product_business_order_code,
+                            rack.ms_rack_code
                         ORDER BY rack.rec_dateupdate DESC
                     ) AS RN
                 FROM TGU_tr_inv_main_mutasi_rack rack
@@ -369,43 +463,212 @@ Route::get('/debug-stock-full', function () {
                   AND ri.rack_branch = '{$areaCode}'
             ) sub
             WHERE sub.RN = 1
-            ORDER BY sub.unit_bisnis, sub.ms_rack_code
+            ORDER BY sub.ms_rack_code
         ";
-        
+
         $result = DB::connection('sqlsrv_tgu')->select($sql);
         $collection = collect($result);
-        
-        // Group by unit bisnis
-        $byUnitBisnis = $collection->groupBy('unit_bisnis')->map(function ($items, $unit) {
-            return [
-                'unit_bisnis' => $unit,
-                'total_stock' => $items->sum('Stock_akhir'),
-                'rack_count' => $items->count(),
-                'racks' => $items->map(fn($r) => [
-                    'rack' => $r->ms_rack_code,
-                    'stock' => $r->Stock_akhir,
-                    'updated' => $r->rec_dateupdate,
-                ])->values(),
-            ];
-        });
-        
-        // Summary Heinz & Heinz Project
-        $heinzTotal = $byUnitBisnis->get('Heinz')['total_stock'] ?? 0;
-        $heinzProjectTotal = $byUnitBisnis->get('Heinz Project')['total_stock'] ?? 0;
-        
+
         return response()->json([
             'sku' => $sku,
             'area_code' => $areaCode,
             'rack_prefixes' => $rackPrefixes,
-            'summary' => [
-                'heinz' => $heinzTotal,
-                'heinz_project' => $heinzProjectTotal,
-                'other_units' => $byUnitBisnis->except(['Heinz', 'Heinz Project'])->keys()->values(),
-            ],
-            'by_unit_bisnis' => $byUnitBisnis->values(),
-            'raw_count' => $collection->count(),
+            'total_stock' => $collection->sum('Stock_akhir'),
+            'rack_count' => $collection->count(),
+            'racks' => $collection->map(fn ($r) => [
+                'rack' => $r->ms_rack_code,
+                'stock' => $r->Stock_akhir,
+                'updated' => $r->rec_dateupdate,
+            ])->values(),
+        ]);
+
+    } catch (\Throwable $e) {
+        return response()->json([
+            'error' => $e->getMessage(),
+        ], 500);
+    }
+});
+
+// Debug route untuk test DirectStockQueryService (sesuai SP RCM)
+Route::get('/debug-stock-sp', function () {
+    $sku = request('sku', '120010');
+    $branch = request('branch', 'TGU0008');
+    $unitBisnis = request('unit', null);
+    
+    try {
+        $service = new \App\Services\DirectStockQueryService();
+        
+        // Test single SKU
+        $stock = $service->getStockRealtime($sku, $branch, $unitBisnis);
+        
+        // Test multiple SKUs
+        $multipleStock = $service->getMultipleStockRealtime([$sku], $branch, $unitBisnis);
+        
+        // Get rack-level detail (query yang sama dengan SP, tapi tampilkan per rack)
+        $branchEscaped = str_replace("'", "''", $branch);
+        $skuEscaped = str_replace("'", "''", $sku);
+        $unitFilter = $unitBisnis ? "AND rack.unit_bisnis = '" . str_replace("'", "''", $unitBisnis) . "'" : "";
+        
+        $rackDetail = DB::connection('sqlsrv_tgu')->select("
+            SELECT 
+                racksku.ms_rack_code,
+                racksku.Stock_akhir,
+                racksku.rec_dateupdate,
+                racksku.RN,
+                orackinternal.rack_active,
+                orackinternal.rack_branch,
+                oproduct.SKU_description,
+                'Normal' as rack_type
+            FROM (
+                SELECT
+                    rack.ms_rack_code,
+                    rack.ms_product_business_code,
+                    rack.ms_product_business_order_code,
+                    rack.Stock_akhir,
+                    rack.rec_dateupdate,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY rack.ms_product_business_code, rack.ms_product_code, rack.ms_rack_code
+                        ORDER BY rack.rec_dateupdate DESC
+                    ) AS RN
+                FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
+                WHERE rack.ms_product_business_order_code = '{$skuEscaped}'
+                  AND rack.rec_areacode = '{$branchEscaped}'
+                  {$unitFilter}
+            ) racksku
+            LEFT JOIN tgu_ms_rack_internal orackinternal 
+                ON racksku.ms_rack_code = orackinternal.rack_internal_code
+            LEFT JOIN tgu_ms_product_Business oproduct 
+                ON racksku.ms_product_business_code = oproduct.SKU_default
+                AND racksku.ms_product_business_order_code = oproduct.SKU_Business
+            WHERE racksku.RN = 1
+              AND racksku.Stock_akhir != 0
+              AND orackinternal.rack_branch = '{$branchEscaped}'
+              AND orackinternal.rack_active != 0
+              AND oproduct.SKU_description IS NOT NULL
+            
+            UNION ALL
+            
+            -- Transit racks
+            SELECT 
+                racksku.ms_rack_code,
+                racksku.Stock_akhir,
+                racksku.rec_dateupdate,
+                racksku.RN,
+                NULL as rack_active,
+                NULL as rack_branch,
+                oproduct.SKU_description,
+                'Transit' as rack_type
+            FROM (
+                SELECT
+                    rack.ms_rack_code,
+                    rack.ms_product_business_code,
+                    rack.ms_product_business_order_code,
+                    rack.Stock_akhir,
+                    rack.rec_dateupdate,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY rack.ms_product_business_code, rack.ms_product_code, rack.ms_rack_code
+                        ORDER BY rack.rec_dateupdate DESC
+                    ) AS RN
+                FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
+                WHERE rack.ms_product_business_order_code = '{$skuEscaped}'
+                  AND rack.rec_areacode = '{$branchEscaped}'
+                  {$unitFilter}
+                  AND rack.ms_rack_code = 'Transit'
+            ) racksku
+            LEFT JOIN tgu_ms_product_Business oproduct 
+                ON racksku.ms_product_business_code = oproduct.SKU_default
+                AND racksku.ms_product_business_order_code = oproduct.SKU_Business
+            WHERE racksku.RN = 1
+              AND racksku.Stock_akhir != 0
+              AND oproduct.SKU_description IS NOT NULL
+            ORDER BY ms_rack_code
+        ");
+        
+        $rackCollection = collect($rackDetail);
+        
+        return response()->json([
+            'method' => 'DirectStockQueryService (SP-compatible)',
+            'sku' => $sku,
+            'branch' => $branch,
+            'unit_bisnis' => $unitBisnis,
+            'total_stock' => $stock,
+            'rack_count' => $rackCollection->count(),
+            'rack_details' => $rackCollection->map(fn($r) => [
+                'ms_rack_code' => $r->ms_rack_code,
+                'Stock_akhir' => $r->Stock_akhir,
+                'rec_dateupdate' => $r->rec_dateupdate,
+                'RN' => $r->RN,
+                'rack_type' => $r->rack_type,
+                'rack_active' => $r->rack_active,
+                'rack_branch' => $r->rack_branch,
+            ])->values(),
+            'note' => 'RN=1 means latest record per rack. Query uses SP logic with tgu_ms_rack_internal JOIN, rack_active filter, UNION ALL for Transit',
+        ]);
+
+    } catch (\Throwable $e) {
+        return response()->json([
+            'error' => $e->getMessage(),
+            'trace' => $e->getTraceAsString(),
+        ], 500);
+    }
+});
+
+
+// Debug route untuk cek main_type_transaksi
+Route::get('/debug-stock-transaksi', function () {
+    $sku = request('sku', '1102170');
+    $branch = request('branch', 'TGU0008');
+    
+    try {
+        $branchEscaped = str_replace("'", "''", $branch);
+        $skuEscaped = str_replace("'", "''", $sku);
+        
+        // Query untuk melihat data dengan main_type_transaksi
+        $result = DB::connection('sqlsrv_tgu')->select("
+            SELECT TOP 50
+                rack.ms_rack_code,
+                rack.Stock_akhir,
+                rack.main_type_transaksi,
+                rack.rec_dateupdate,
+                rack.Qty_in,
+                rack.Qty_out,
+                rack.unit_bisnis,
+                ROW_NUMBER() OVER (
+                    PARTITION BY rack.ms_product_business_code, rack.ms_product_code, rack.ms_rack_code
+                    ORDER BY rack.rec_dateupdate DESC
+                ) AS RN
+            FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
+            WHERE rack.ms_product_business_order_code = '{$skuEscaped}'
+              AND rack.rec_areacode = '{$branchEscaped}'
+            ORDER BY rack.rec_dateupdate DESC
+        ");
+        
+        $collection = collect($result);
+        
+        // Statistik per tipe transaksi
+        $transaksiTypes = $collection->groupBy('main_type_transaksi')->map(fn($items) => [
+            'count' => $items->count(),
+            'total_qty_in' => $items->sum('Qty_in'),
+            'total_qty_out' => $items->sum('Qty_out'),
         ]);
         
+        return response()->json([
+            'sku' => $sku,
+            'branch' => $branch,
+            'total_records' => $collection->count(),
+            'transaksi_types' => $transaksiTypes,
+            'records' => $collection->map(fn($r) => [
+                'ms_rack_code' => $r->ms_rack_code,
+                'Stock_akhir' => $r->Stock_akhir,
+                'main_type_transaksi' => $r->main_type_transaksi,
+                'rec_dateupdate' => $r->rec_dateupdate,
+                'Qty_in' => $r->Qty_in,
+                'Qty_out' => $r->Qty_out,
+                'unit_bisnis' => $r->unit_bisnis,
+                'RN' => $r->RN,
+            ])->values(),
+        ]);
+
     } catch (\Throwable $e) {
         return response()->json([
             'error' => $e->getMessage(),
@@ -490,5 +753,86 @@ Route::get('/test-broadcast', function () {
             'error' => $e->getMessage(),
             'trace' => $e->getTraceAsString()
         ];
+    }
+});
+
+// Debug route - test temp_stock_sku query
+Route::get('/debug-temp-stock', function () {
+    $sku = request('sku', '150373');
+    $areaCode = request('area', 'TGU0008');
+    $bisnis = request('bisnis', 'Heinz');
+    $bisnisUpper = strtoupper(trim($bisnis));
+    
+    try {
+        // 1. Query SEMUA record untuk SKU+area ini (tanpa filter bisnis)
+        $allRecords = DB::connection('sqlsrv_tgu')->select("
+            SELECT TOP 20
+                created_at,
+                created_by,
+                areacode,
+                bisnis,
+                UPPER(LTRIM(RTRIM(bisnis))) as bisnis_upper,
+                comcode,
+                sku_order,
+                sku_internal,
+                sku_default,
+                stock_akhir,
+                qty_in,
+                qty_out
+            FROM temp_stock_sku WITH (NOLOCK)
+            WHERE sku_order = '{$sku}'
+              AND areacode = '{$areaCode}'
+            ORDER BY created_at DESC
+        ");
+        
+        // 2. Query dengan filter bisnis (sama seperti SoHeadsTable)
+        $latestByBisnis = DB::connection('sqlsrv_tgu')->selectOne("
+            SELECT 
+                sku_order,
+                stock_akhir as total_stock
+            FROM (
+                SELECT 
+                    sku_order,
+                    stock_akhir,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY sku_order, areacode
+                        ORDER BY created_at DESC
+                    ) AS RN
+                FROM temp_stock_sku WITH (NOLOCK)
+                WHERE sku_order = '{$sku}'
+                  AND areacode = '{$areaCode}'
+                  AND UPPER(LTRIM(RTRIM(bisnis))) = '{$bisnisUpper}'
+            ) sub
+            WHERE sub.RN = 1
+        ");
+        
+        // 3. Daftar semua bisnis yang ada untuk SKU+area ini
+        $distinctBisnis = DB::connection('sqlsrv_tgu')->select("
+            SELECT DISTINCT 
+                bisnis,
+                UPPER(LTRIM(RTRIM(bisnis))) as bisnis_upper
+            FROM temp_stock_sku WITH (NOLOCK)
+            WHERE sku_order = '{$sku}'
+              AND areacode = '{$areaCode}'
+        ");
+        
+        return response()->json([
+            'sku' => $sku,
+            'area_code' => $areaCode,
+            'bisnis_filter' => $bisnis,
+            'bisnis_filter_upper' => $bisnisUpper,
+            'query_result' => [
+                'latest_stock_akhir' => $latestByBisnis->total_stock ?? 0,
+            ],
+            'distinct_bisnis_in_db' => $distinctBisnis,
+            'all_records' => $allRecords,
+            'note' => 'Compare bisnis_filter_upper with distinct_bisnis_in_db to ensure matching'
+        ]);
+        
+    } catch (\Throwable $e) {
+        return response()->json([
+            'error' => $e->getMessage(),
+            'trace' => $e->getTraceAsString()
+        ], 500);
     }
 });

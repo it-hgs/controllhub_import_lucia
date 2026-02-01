@@ -3,11 +3,13 @@
 namespace App\Services;
 
 use App\Models\SoHead;
+use App\Models\SoApproval;
 use App\Models\SqlServer\OrdertakeSalesH;
 use App\Models\SqlServer\OrdertakeSalesD;
 use App\Models\SqlServer\OrdertakeProdD;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Collection;
 
 class SoSyncService
@@ -16,9 +18,10 @@ class SoSyncService
      * Validate SO before sync
      * 
      * @param SoHead $soHead
+     * @param Collection|null $allRowsInSo All rows with same so_number (for credit check)
      * @return array ['valid' => bool, 'errors' => array]
      */
-    public function validateBeforeSync(SoHead $soHead): array
+    public function validateBeforeSync(SoHead $soHead, ?Collection $allRowsInSo = null): array
     {
         $errors = [];
         
@@ -44,6 +47,70 @@ class SoSyncService
             $errors[] = 'Business Unit belum diset. Gunakan tombol "Set Heinz" atau "Set Heinz Project".';
         }
         
+        // 4. Validasi Duplicate SO Number - Cek apakah SO sudah pernah dikirim ke RCM
+        try {
+            $existingSO = OrdertakeSalesH::where('so_number', $soHead->so_number)
+                ->where('rec_status', '1')
+                ->first();
+            
+            if ($existingSO) {
+                $errors[] = "SO Number {$soHead->so_number} sudah pernah dikirim ke RCM (Order Code: {$existingSO->order_code_h})";
+            }
+        } catch (\Throwable $e) {
+            Log::warning("Failed to check duplicate SO: " . $e->getMessage());
+        }
+        
+        // 5. Validasi Minimum Order Value - Order harus minimal Rp 55.000
+        $orderAmount = (float) ($soHead->order_amt ?? 0);
+        if ($orderAmount < 55000) {
+            $errors[] = 'Nilai order minimal Rp 55.000 (saat ini: Rp ' . number_format($orderAmount, 0, ',', '.') . ')';
+        }
+        
+        // 6. Validasi Price & Amount - Harga tidak boleh 0 atau negatif
+        $unitPrice = (float) ($soHead->unit_price ?? 0);
+        if ($unitPrice <= 0) {
+            $errors[] = 'Harga unit tidak valid (Rp 0 atau negatif)';
+        }
+        
+        // Validasi perhitungan amount
+        if ($unitPrice > 0 && $orderQty > 0) {
+            $calculatedAmount = $unitPrice * $orderQty;
+            if (abs($calculatedAmount - $orderAmount) > 1) { // toleransi Rp 1 untuk pembulatan
+                $errors[] = 'Perhitungan order amount tidak sesuai (Expected: Rp ' . number_format($calculatedAmount, 0, ',', '.') . ', Got: Rp ' . number_format($orderAmount, 0, ',', '.') . ')';
+            }
+        }
+        
+        // 7. Validasi Credit Limit - Cek apakah SO melebihi credit limit
+        // Only check if we have all rows for this SO (to calculate total SO value)
+        if ($allRowsInSo && $allRowsInSo->isNotEmpty()) {
+            try {
+                $retailerCode = $soHead->retailer_code;
+                
+                // Get credit info
+                $creditInfo = $this->getRetailerCreditInfo($retailerCode);
+                $creditLimit = $creditInfo['credit_limit'];
+                $currentAr = $creditInfo['current_ar'];
+                $availableLimit = $creditInfo['available_limit'];
+                
+                // Calculate total SO value from all rows
+                $soTotalValue = $allRowsInSo->sum('order_amt');
+                
+                // Check if SO exceeds available credit
+                if ($soTotalValue > $availableLimit) {
+                    $overLimitAmount = $soTotalValue - $availableLimit;
+                    $errors[] = sprintf(
+                        'SO melebihi credit limit (Nilai SO: Rp %s, Limit Tersedia: Rp %s, Kelebihan: Rp %s). SO tidak bisa dikirim ke RCM tanpa approval.',
+                        number_format($soTotalValue, 0, ',', '.'),
+                        number_format($availableLimit, 0, ',', '.'),
+                        number_format($overLimitAmount, 0, ',', '.')
+                    );
+                }
+            } catch (\Throwable $e) {
+                Log::warning("Failed to check credit limit for SO {$soHead->so_number}: " . $e->getMessage());
+                // Don't block sync if credit check fails - just log warning
+            }
+        }
+        
         return [
             'valid' => empty($errors),
             'errors' => $errors,
@@ -53,6 +120,9 @@ class SoSyncService
     /**
      * Sync SO data to RCM database (HEAD + DETAIL)
      * Groups by so_number: 1 HEAD per unique so_number, multiple DETAILs per row
+     * 
+     * IMPORTANT: Validasi SEMUA SO terlebih dahulu sebelum kirim ke SQL Server
+     * Hanya kirim jika SEMUA validasi lulus
      * 
      * @param array $soHeadIds IDs of SoHead records to sync
      * @param string $forcedAreaCode Area code selected by user
@@ -87,59 +157,90 @@ class SoSyncService
                 ] + $results;
             }
             
-            // Group by so_number for HEAD creation
+            // Group by so_number for validation and sync
             $groupedBySoNumber = $soHeads->groupBy('so_number');
+            
+            // ===================================================================
+            // STEP 1: VALIDASI SEMUA SO TERLEBIH DAHULU
+            // Jika ada error, STOP dan tidak kirim ke SQL Server sama sekali
+            // ===================================================================
+            
+            $validationResults = [];
+            $hasAnyError = false;
+            
+            foreach ($groupedBySoNumber as $soNumber => $rows) {
+                $soValidation = [
+                    'so_number' => $soNumber,
+                    'rows' => $rows,
+                    'valid' => true,
+                    'errors' => [],
+                ];
+                
+                // Validate all rows in this SO group
+                foreach ($rows as $row) {
+                    $validation = $this->validateBeforeSync($row, $rows);
+                    if (!$validation['valid']) {
+                        $soValidation['valid'] = false;
+                        $soValidation['errors'] = array_merge($soValidation['errors'], $validation['errors']);
+                        $hasAnyError = true;
+                    }
+                }
+                
+                // Validate 1 SO = 1 retailer rule
+                $uniqueRetailers = $rows->pluck('retailer_code')->unique();
+                if ($uniqueRetailers->count() > 1) {
+                    $soValidation['valid'] = false;
+                    $soValidation['errors'][] = 'SO harus hanya memiliki 1 retailer. Ditemukan: ' . $uniqueRetailers->implode(', ');
+                    $hasAnyError = true;
+                }
+                
+                $validationResults[$soNumber] = $soValidation;
+            }
+            
+            // Jika ada error pada validasi, mark all as failed dan STOP
+            if ($hasAnyError) {
+                foreach ($validationResults as $soNumber => $soValidation) {
+                    if (!$soValidation['valid']) {
+                        $errorMessage = 'Validasi gagal: ' . implode('; ', $soValidation['errors']);
+                        
+                        // Mark all rows as failed
+                        foreach ($soValidation['rows'] as $row) {
+                            $row->update([
+                                'upload_status' => 'failed',
+                                'upload_message' => $errorMessage,
+                            ]);
+                        }
+                        
+                        $results['failed'] += count($soValidation['rows']);
+                        $results['errors'][] = [
+                            'so_number' => $soNumber,
+                            'error' => implode('; ', $soValidation['errors']),
+                        ];
+                    }
+                }
+                
+                return [
+                    'success' => false,
+                    'error' => 'Validasi gagal untuk ' . count(array_filter($validationResults, fn($v) => !$v['valid'])) . ' SO. Tidak ada data yang dikirim ke SQL Server.',
+                ] + $results;
+            }
+            
+            // ===================================================================
+            // STEP 2: SEMUA VALIDASI LULUS - MULAI SYNC KE SQL SERVER
+            // ===================================================================
+            
+            // Generate import_batch code: BATCH-YYMMDD-XXXX
+            $importBatch = $this->generateImportBatch();
             
             foreach ($groupedBySoNumber as $soNumber => $rows) {
                 try {
-                    // Validate all rows in this group
-                    $hasErrors = false;
-                    foreach ($rows as $row) {
-                        $validation = $this->validateBeforeSync($row);
-                        if (!$validation['valid']) {
-                            $hasErrors = true;
-                            $results['failed'] += count($rows);
-                            $results['errors'][] = [
-                                'so_number' => $soNumber,
-                                'error' => implode('; ', $validation['errors']),
-                            ];
-                            
-                            // Mark all rows in this group as failed
-                            foreach ($rows as $r) {
-                                $r->update([
-                                    'upload_status' => 'failed',
-                                    'upload_message' => 'Validasi gagal: ' . implode('; ', $validation['errors']),
-                                ]);
-                            }
-                            break;
-                        }
-                    }
-                    
-                    if ($hasErrors) {
-                        continue;
-                    }
-                    
                     // Get first row for HEAD data
                     $firstRow = $rows->first();
                     
-                    // NEW RULE: Validate 1 SO = 1 retailer
-                    $uniqueRetailers = $rows->pluck('retailer_code')->unique();
-                    if ($uniqueRetailers->count() > 1) {
-                        $results['failed'] += count($rows);
-                        $results['errors'][] = [
-                            'so_number' => $soNumber,
-                            'error' => 'SO harus hanya memiliki 1 retailer. Ditemukan: ' . $uniqueRetailers->implode(', '),
-                        ];
-                        foreach ($rows as $r) {
-                            $r->update([
-                                'upload_status' => 'failed',
-                                'upload_message' => 'Validasi gagal: SO harus hanya memiliki 1 retailer',
-                            ]);
-                        }
-                        continue;
-                    }
+                    // Get the single retailer code for this SO (already validated)
+                    $retailerCode = (string) ($firstRow->retailer_code ?? '')
                     
-                    // Get the single retailer code for this SO
+                    // Get the single retailer code for this SO (already validated)
                     $retailerCode = (string) ($firstRow->retailer_code ?? '');
                     
                     // Calculate total order_amt for this SO
@@ -160,7 +261,7 @@ class SoSyncService
                             'order_total_call' => $totalOrderAmt,
                         ]);
                     } else {
-                        // Create HEAD record
+                        // Create HEAD record in SQL Server
                         OrdertakeSalesH::create([
                             'rec_usercreated' => $username,
                             'rec_userupdate' => $username,
@@ -175,6 +276,7 @@ class SoSyncService
                             'order_time_close' => null,
                             'so_date' => $firstRow->so_date,
                             'so_number' => $soNumber,
+                            'import_batch' => $importBatch,
                         ]);
                         $results['heads_created']++;
                     }
@@ -212,7 +314,7 @@ class SoSyncService
                             if ($existingDetail) {
                                 $orderCodeD = $existingDetail->order_code_d;
                             } else {
-                                // Create new DETAIL for this business unit
+                                // Create new DETAIL for this business unit in SQL Server
                                 $orderCodeD = $this->generateOrderCodeD($forcedAreaCode, $detailIndex);
                                 OrdertakeSalesD::create([
                                     'rec_usercreated' => $username,
@@ -232,6 +334,7 @@ class SoSyncService
                                     'order_sales_name' => $firstBusinessUnitRow->sr_name ?? '',
                                     'order_payment_method' => '0',
                                     'order_business_unit' => $businessUnitStr,
+                                    'import_batch' => $importBatch,
                                 ]);
                                 $results['details_created']++;
                                 $detailIndex++;
@@ -282,6 +385,7 @@ class SoSyncService
                                         $ppnVal = $priceAfterDiscount * ($ppnPercent / 100);
                                         $totalAfterDiscPpn = $priceAfterDiscount + $ppnVal;
                                         
+                                        // Create PRODUCT record in SQL Server
                                         OrdertakeProdD::create([
                                             'rec_usercreated' => $username,
                                             'rec_userupdate' => $username,
@@ -302,6 +406,7 @@ class SoSyncService
                                             'ppn_value' => $ppnPercent,
                                             'discount_val' => $discountVal,
                                             'ppn_val' => $ppnVal,
+                                            'import_batch' => $importBatch,
                                         ]);
                                         $results['products_created']++;
                                     }
@@ -354,6 +459,15 @@ class SoSyncService
                         ]);
                     }
                 }
+            }
+            
+            // Process approval check for successfully synced rows
+            $syncedRows = $soHeads->filter(fn($row) => $row->upload_status === 'sent');
+            if ($syncedRows->isNotEmpty()) {
+                $approvalStats = $this->processApprovalAfterSync($syncedRows);
+                $results['approval_stats'] = $approvalStats;
+                
+                Log::info('Approval processing completed', $approvalStats);
             }
             
             return [
@@ -442,6 +556,31 @@ class SoSyncService
     }
 
     /**
+     * Generate unique import_batch code
+     * Format: BATCH-YYMMDD-XXXX
+     */
+    protected function generateImportBatch(): string
+    {
+        $dateCode = now()->format('ymd');
+        $prefix = "BATCH-{$dateCode}-";
+        
+        // Find last batch number for today
+        $lastBatch = OrdertakeSalesH::where('import_batch', 'like', $prefix . '%')
+            ->orderBy('import_batch', 'desc')
+            ->first();
+        
+        if ($lastBatch && $lastBatch->import_batch) {
+            $parts = explode('-', $lastBatch->import_batch);
+            $lastNumber = (int) end($parts);
+            $newNumber = $lastNumber + 1;
+        } else {
+            $newNumber = 1;
+        }
+        
+        return $prefix . str_pad($newNumber, 4, '0', STR_PAD_LEFT);
+    }
+
+    /**
      * Legacy method for backward compatibility
      */
     public function syncMultiple(array $soHeadIds, ?string $forcedAreaCode = null, ?string $forcedComCode = null, ?string $businessUnit = null): array
@@ -484,5 +623,191 @@ class SoSyncService
             'error' => $result['errors'][0]['error'] ?? null,
         ];
     }
-}
 
+    /**
+     * Process approval check after successful sync
+     * 
+     * @param Collection $syncedRows Collection of SoHead records
+     * @return array Stats about approvals created
+     */
+    public function processApprovalAfterSync(Collection $syncedRows): array
+    {
+        $stats = [
+            'total_so' => 0,
+            'needs_approval' => 0,
+            'auto_approved' => 0,
+            'approvals_created' => 0,
+            'errors' => [],
+        ];
+
+        if ($syncedRows->isEmpty()) {
+            return $stats;
+        }
+
+        // Group by so_number untuk process per SO
+        $bySoNumber = $syncedRows->groupBy('so_number');
+        $stats['total_so'] = $bySoNumber->count();
+
+        $approvalService = app(SoApprovalService::class);
+
+        foreach ($bySoNumber as $soNumber => $rows) {
+            try {
+                $firstRow = $rows->first();
+                $retailerCode = $firstRow->retailer_code;
+                
+                // Get credit info from retailer
+                $creditInfo = $this->getRetailerCreditInfo($retailerCode);
+                
+                // Build SO data for approval (so_value will be calculated from RCM prices)
+                $soData = [
+                    'so_number' => $soNumber,
+                    'so_code' => $soNumber,
+                    'so_date' => $firstRow->so_date,
+                    'retailer_code' => $retailerCode,
+                    'retailer_name' => $firstRow->business_name ?? $firstRow->name ?? 'Unknown',
+                    'area_code' => $firstRow->rec_areacode,
+                    'branch_code' => $firstRow->rec_areacode,
+                    'so_value' => 0, // Will be calculated from RCM prices below
+                    'credit_limit' => $creditInfo['credit_limit'],
+                    'current_ar' => $creditInfo['current_ar'],
+                    'source_system' => SoApproval::SOURCE_SO_IMPORT,
+                ];
+                
+                // ALL SOs need approval - no auto-approve
+                $stats['needs_approval']++;
+                
+                // Build items array with prices from SQL Server (same as sync to RCM)
+                $items = [];
+                $totalValueFromRcm = 0;
+                
+                foreach ($rows as $idx => $row) {
+                    $skuCode = $row->principal_stock_keeping_unit ?? '';
+                    $orderQty = (int) ($row->order_quantity ?? 0);
+                    $discountPercent = (float) ($row->invoice_discount ?? 0);
+                    
+                    // Get price from SQL Server ProductPrice (same as sync logic)
+                    $pricePerPcs = 0;
+                    try {
+                        $productPrice = \App\Models\SqlServer\ProductPrice::getLatestPrice($skuCode, $firstRow->rec_areacode ?? '');
+                        if ($productPrice) {
+                            $pricePerPcs = (float) ($productPrice->Price_pcs ?? 0);
+                        }
+                    } catch (\Throwable $e) {
+                        // Fallback to CSV price if SQL Server unavailable
+                        $pricePerPcs = $orderQty > 0 ? ($row->order_amt ?? 0) / $orderQty : 0;
+                        Log::warning("Price lookup failed for SKU {$skuCode}, using CSV price: {$pricePerPcs}");
+                    }
+                    
+                    // Calculate line value (same formula as sync)
+                    $orderPrice = $pricePerPcs * $orderQty;
+                    $discountVal = $orderPrice * ($discountPercent / 100);
+                    $lineValue = $orderPrice - $discountVal;
+                    
+                    $totalValueFromRcm += $lineValue;
+                    
+                    $items[] = [
+                        'line_number' => $idx + 1,
+                        'sku_code' => $skuCode,
+                        'sku_name' => $row->description ?? '',
+                        'uom' => 'PCS',
+                        'qty_order' => $orderQty,
+                        'unit_price' => $pricePerPcs,
+                        'discount_percent' => $discountPercent,
+                        'line_total' => $lineValue,
+                    ];
+                }
+                
+                // Update so_value with calculated value from RCM prices
+                $soData['so_value'] = $totalValueFromRcm;
+                
+                // Check credit limit info AFTER calculating real price
+                $approvalCheck = $approvalService->checkSoRequiresApproval($soData);
+                $isOverCredit = $approvalCheck && $approvalCheck['requires_approval'];
+                try {
+                    $approval = $approvalService->createApprovalFromSoAlways($soData, $items, $isOverCredit);
+                    $stats['approvals_created']++;
+                    
+                    // Update so_heads with approval info
+                    $rows->each(function ($row) use ($approval) {
+                        $row->update([
+                            'approval_status' => SoHead::APPROVAL_PENDING_APPROVAL,
+                            'so_approval_id' => $approval->id,
+                        ]);
+                    });
+                    
+                    Log::info("SO {$soNumber} sent to approval queue", [
+                        'approval_code' => $approval->approval_code,
+                        'is_over_credit' => $isOverCredit,
+                        'over_limit_percent' => $approvalCheck['over_limit_percent'] ?? 0,
+                    ]);
+                    
+                } catch (\Exception $e) {
+                    // If approval creation fails, mark as sent but log error
+                    $stats['errors'][] = [
+                        'so_number' => $soNumber,
+                        'error' => 'Failed to create approval: ' . $e->getMessage(),
+                    ];
+                    
+                    // Mark as pending_approval even if record creation failed
+                    $rows->each(function ($row) {
+                        $row->update([
+                            'approval_status' => SoHead::APPROVAL_PENDING_APPROVAL,
+                        ]);
+                    });
+                    
+                    Log::error("Failed to create approval for SO {$soNumber}: " . $e->getMessage());
+                }
+                
+            } catch (\Exception $e) {
+                $stats['errors'][] = [
+                    'so_number' => $soNumber,
+                    'error' => $e->getMessage(),
+                ];
+                
+                Log::error("Error processing approval for SO {$soNumber}: " . $e->getMessage());
+            }
+        }
+
+        return $stats;
+    }
+
+    /**
+     * Get credit information for retailer
+     */
+    protected function getRetailerCreditInfo(string $retailerCode): array
+    {
+        $creditLimit = 0;
+        $currentAr = 0;
+        
+        try {
+            // Get credit_limit from tgu_ms_retailer
+            $retailer = \App\Models\SqlServer\Retailer::where('code', $retailerCode)->first();
+            
+            if ($retailer) {
+                $creditLimit = (float) ($retailer->credit_limit ?? 0);
+            }
+            
+            // Get current AR (outstanding) from tgu_tr_invoice_d
+            // Status '01' = unpaid/outstanding invoices
+            $arResult = DB::connection('sqlsrv_tgu')
+                ->table('tgu_tr_invoice_d')
+                ->where('inv_retailer_code', $retailerCode)
+                ->where('inv_statuspay', '01')
+                ->selectRaw('SUM(inv_value - ISNULL(inv_valuepay, 0)) as outstanding')
+                ->first();
+            
+            if ($arResult) {
+                $currentAr = (float) ($arResult->outstanding ?? 0);
+            }
+            
+        } catch (\Exception $e) {
+            Log::warning("Failed to get credit info for retailer {$retailerCode}: " . $e->getMessage());
+        }
+        
+        return [
+            'credit_limit' => $creditLimit,
+            'current_ar' => $currentAr,
+            'available_limit' => max(0, $creditLimit - $currentAr),
+        ];
+    }
+}

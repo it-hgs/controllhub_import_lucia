@@ -105,10 +105,64 @@ class SalesInvoiceHeadsTable
                     ->limit(25)
                     ->searchable(),
 
+                TextColumn::make('store_type')
+                    ->label('Tipe Toko')
+                    ->toggleable()
+                    ->badge()
+                    ->state(function ($record) {
+                        static $cache = [];
+                        $retailerCode = $record->retailer_code;
+                        
+                        if (empty($retailerCode)) return null;
+                        
+                        if (array_key_exists($retailerCode, $cache)) {
+                            return $cache[$retailerCode];
+                        }
+
+                        try {
+                            $retailer = \App\Models\SqlServer\Retailer::where('code', $retailerCode)->first();
+                            if ($retailer) {
+                                $cache[$retailerCode] = [
+                                    'type' => $retailer->store_type,
+                                    'limit' => $retailer->limit ?? 0,
+                                ];
+                            } else {
+                                $cache[$retailerCode] = null;
+                            }
+                            return $cache[$retailerCode];
+                        } catch (\Throwable $e) {
+                            return null;
+                        }
+                    })
+                    ->formatStateUsing(fn ($state) => $state['type'] ?? 'Unknown')
+                    ->color(fn ($state) => match ($state['type'] ?? null) {
+                        'Cash' => 'warning',
+                        'Credit' => 'info',
+                        default => 'gray',
+                    })
+                    ->icon(fn ($state) => match ($state['type'] ?? null) {
+                        'Cash' => 'heroicon-o-banknotes',
+                        'Credit' => 'heroicon-o-credit-card',
+                        default => 'heroicon-o-question-mark-circle',
+                    })
+                    ->tooltip(function ($state) {
+                        if (!$state) return 'Data toko tidak ditemukan';
+                        
+                        $type = $state['type'] ?? 'Unknown';
+                        $limit = $state['limit'] ?? 0;
+                        
+                        if ($type === 'Credit' && $limit > 0) {
+                            return "Toko Credit - Limit: Rp " . number_format($limit, 0, ',', '.');
+                        }
+                        
+                        return "Toko {$type}";
+                    }),
+
                 TextColumn::make('sales_representative_code')
                     ->label('Sales Rep')
                     ->toggleable()
                     ->searchable(),
+
 
                 TextColumn::make('invoice_date')
                     ->date()
@@ -300,22 +354,20 @@ class SalesInvoiceHeadsTable
                                 $inv->update(['is_retailer_valid' => true]);
                             }
 
-                            // Check Terms
-                            $attr = strtolower(trim((string) $retailer->sales_attribute));
+                            // Check Terms using store_type accessor
+                            $storeType = $retailer->store_type;
                             $isValidTerms = false;
                             
-                            if (in_array($attr, ['cash', 'tunai', '0'])) {
+                            if ($storeType === 'Cash') {
                                 $isValidTerms = ($inv->terms == 0);
-                            } elseif (in_array($attr, ['credit', 'kredit', 'tempo']) || in_array($attr, array_map('strval', range(1, 12)))) {
-                                // Modified Logic: 
-                                // Jika toko Credit, boleh kirim Invoice Credit (terms > 0) ATAU Cash (terms == 0).
-                                // Jadi intinya selalu valid asalkan tidak aneh-aneh (validasi terms angka dsb sudah di hulu).
+                            } elseif ($storeType === 'Credit') {
+                                // Credit stores can have both cash (0) or credit (>0) terms
                                 $isValidTerms = true; 
                             } else {
-                                // Default safe logic if unknown attribute, maybe consider invalid?
-                                // For now maintaining previous logic: invalid if unknown
+                                // Unknown store type - invalid
                                 $isValidTerms = false;
                             }
+
 
                             $inv->update(['is_terms_valid' => $isValidTerms]);
                             if (! $isValidTerms) {

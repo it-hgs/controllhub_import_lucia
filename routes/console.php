@@ -16,3 +16,11 @@ Schedule::command('invoices:cleanup')
     ->dailyAt('02:00')
     ->withoutOverlapping()
     ->appendOutputTo(storage_path('logs/invoices-cleanup.log'));
+
+// DISABLED: Warm Stock Dashboard cache - not needed, Cache::remember() handles it automatically
+// This was causing timeout issues and is redundant with on-demand caching
+// Schedule::command('stock:warm-cache --sync')
+//     ->everyTenMinutes()
+//     ->between('06:00', '22:00')
+//     ->withoutOverlapping()
+//     ->appendOutputTo(storage_path('logs/stock-cache-warm.log'));

@@ -59,7 +59,7 @@ class SoHeadResource extends Resource
             'index' => ListSoHeads::route('/'),
             // 'create' => CreateSoHead::route('/create'),
             'view' => ViewSoHead::route('/{record}'),
-            'edit' => EditSoHead::route('/{record}/edit'),
+            // 'edit' => EditSoHead::route('/{record}/edit'),
         ];
     }
 }
