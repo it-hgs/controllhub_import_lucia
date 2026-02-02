@@ -33,7 +33,6 @@ class OrdertakeSalesD extends Model
         'order_sales_name',
         'order_payment_method',
         'order_business_unit',
-        'import_batch',
     ];
 
     protected $casts = [

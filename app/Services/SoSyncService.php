@@ -60,50 +60,59 @@ class SoSyncService
             Log::warning("Failed to check duplicate SO: " . $e->getMessage());
         }
         
-        // 5. Validasi Minimum Order Value - Order harus minimal Rp 55.000
-        $orderAmount = (float) ($soHead->order_amt ?? 0);
-        if ($orderAmount < 55000) {
-            $errors[] = 'Nilai order minimal Rp 55.000 (saat ini: Rp ' . number_format($orderAmount, 0, ',', '.') . ')';
-        }
-        
-        // 6. Validasi Price & Amount - Harga tidak boleh 0 atau negatif
-        $unitPrice = (float) ($soHead->unit_price ?? 0);
-        if ($unitPrice <= 0) {
-            $errors[] = 'Harga unit tidak valid (Rp 0 atau negatif)';
-        }
-        
-        // Validasi perhitungan amount
-        if ($unitPrice > 0 && $orderQty > 0) {
-            $calculatedAmount = $unitPrice * $orderQty;
-            if (abs($calculatedAmount - $orderAmount) > 1) { // toleransi Rp 1 untuk pembulatan
-                $errors[] = 'Perhitungan order amount tidak sesuai (Expected: Rp ' . number_format($calculatedAmount, 0, ',', '.') . ', Got: Rp ' . number_format($orderAmount, 0, ',', '.') . ')';
+        // 5. Validasi Minimum Order Value - Total SO harus minimal Rp 55.000
+        // Validasi ini dilakukan per SO (bukan per detail), jadi hanya validasi sekali per SO
+        if ($allRowsInSo && $allRowsInSo->isNotEmpty()) {
+            $soTotalAmount = $allRowsInSo->sum('order_amt');
+            
+            // Only add error once (check if this is the first row being validated)
+            $firstRowId = $allRowsInSo->first()->id ?? null;
+            $currentRowId = $soHead->id ?? null;
+            
+            if ($firstRowId === $currentRowId && $soTotalAmount < 55000) {
+                $errors[] = 'Total nilai SO minimal Rp 55.000 (saat ini: Rp ' . number_format($soTotalAmount, 0, ',', '.') . ')';
             }
         }
         
+        // 6. Validasi Price & Amount - Amount tidak boleh 0 atau negatif (per detail)
+        $orderAmount = (float) ($soHead->order_amt ?? 0);
+        
+        // Validasi order_amt harus positif jika ada quantity
+        if ($orderQty > 0 && $orderAmount <= 0) {
+            $skuDisplay = $soHead->principal_stock_keeping_unit ?? $soHead->description ?? 'unknown';
+            $errors[] = 'Order amount tidak valid (Rp 0 atau negatif) untuk SKU ' . $skuDisplay;
+        }
+        
         // 7. Validasi Credit Limit - Cek apakah SO melebihi credit limit
-        // Only check if we have all rows for this SO (to calculate total SO value)
+        // Validasi ini dilakukan per SO (bukan per detail), jadi hanya validasi sekali per SO
         if ($allRowsInSo && $allRowsInSo->isNotEmpty()) {
             try {
-                $retailerCode = $soHead->retailer_code;
+                // Only validate once per SO (check if this is the first row being validated)
+                $firstRowId = $allRowsInSo->first()->id ?? null;
+                $currentRowId = $soHead->id ?? null;
                 
-                // Get credit info
-                $creditInfo = $this->getRetailerCreditInfo($retailerCode);
-                $creditLimit = $creditInfo['credit_limit'];
-                $currentAr = $creditInfo['current_ar'];
-                $availableLimit = $creditInfo['available_limit'];
-                
-                // Calculate total SO value from all rows
-                $soTotalValue = $allRowsInSo->sum('order_amt');
-                
-                // Check if SO exceeds available credit
-                if ($soTotalValue > $availableLimit) {
-                    $overLimitAmount = $soTotalValue - $availableLimit;
-                    $errors[] = sprintf(
-                        'SO melebihi credit limit (Nilai SO: Rp %s, Limit Tersedia: Rp %s, Kelebihan: Rp %s). SO tidak bisa dikirim ke RCM tanpa approval.',
-                        number_format($soTotalValue, 0, ',', '.'),
-                        number_format($availableLimit, 0, ',', '.'),
-                        number_format($overLimitAmount, 0, ',', '.')
-                    );
+                if ($firstRowId === $currentRowId) {
+                    $retailerCode = $soHead->retailer_code;
+                    
+                    // Get credit info
+                    $creditInfo = $this->getRetailerCreditInfo($retailerCode);
+                    $creditLimit = $creditInfo['credit_limit'];
+                    $currentAr = $creditInfo['current_ar'];
+                    $availableLimit = $creditInfo['available_limit'];
+                    
+                    // Calculate total SO value from all rows
+                    $soTotalValue = $allRowsInSo->sum('order_amt');
+                    
+                    // Check if SO exceeds available credit
+                    if ($soTotalValue > $availableLimit) {
+                        $overLimitAmount = $soTotalValue - $availableLimit;
+                        $errors[] = sprintf(
+                            'SO melebihi credit limit (Nilai SO: Rp %s, Limit Tersedia: Rp %s, Kelebihan: Rp %s). SO tidak bisa dikirim ke RCM tanpa approval.',
+                            number_format($soTotalValue, 0, ',', '.'),
+                            number_format($availableLimit, 0, ',', '.'),
+                            number_format($overLimitAmount, 0, ',', '.')
+                        );
+                    }
                 }
             } catch (\Throwable $e) {
                 Log::warning("Failed to check credit limit for SO {$soHead->so_number}: " . $e->getMessage());
@@ -238,9 +247,6 @@ class SoSyncService
                     $firstRow = $rows->first();
                     
                     // Get the single retailer code for this SO (already validated)
-                    $retailerCode = (string) ($firstRow->retailer_code ?? '')
-                    
-                    // Get the single retailer code for this SO (already validated)
                     $retailerCode = (string) ($firstRow->retailer_code ?? '');
                     
                     // Calculate total order_amt for this SO
@@ -255,6 +261,11 @@ class SoSyncService
                     if ($existingHead) {
                         $orderCodeH = $existingHead->order_code_h;
                         // Update existing HEAD
+                        Log::info("SO Sync - Updating existing HEAD", [
+                            'so_number' => $soNumber,
+                            'order_code_h' => $orderCodeH,
+                            'total_order_amt' => $totalOrderAmt,
+                        ]);
                         $existingHead->update([
                             'rec_userupdate' => $username,
                             'rec_dateupdate' => $now,
@@ -262,7 +273,7 @@ class SoSyncService
                         ]);
                     } else {
                         // Create HEAD record in SQL Server
-                        OrdertakeSalesH::create([
+                        $headData = [
                             'rec_usercreated' => $username,
                             'rec_userupdate' => $username,
                             'rec_datecreated' => $now,
@@ -277,13 +288,15 @@ class SoSyncService
                             'so_date' => $firstRow->so_date,
                             'so_number' => $soNumber,
                             'import_batch' => $importBatch,
-                        ]);
+                        ];
+                        Log::info("SO Sync - Creating HEAD", $headData);
+                        OrdertakeSalesH::create($headData);
                         $results['heads_created']++;
                     }
                     
                     // Group rows by preferred_unit_bisnis to create 1 DETAIL per business unit
                     $rowsByBusinessUnit = $rows->groupBy('preferred_unit_bisnis');
-                    $detailIndex = $this->getNextDetailIndex($forcedAreaCode);
+                    $detailIndex = $this->getNextDetailIndex($forcedAreaCode, $orderCodeH);
                     
                     // Get latitude and longitude from tgu_ms_retailer (once for all DETAILs)
                     $latitude = '0';
@@ -313,10 +326,16 @@ class SoSyncService
                             
                             if ($existingDetail) {
                                 $orderCodeD = $existingDetail->order_code_d;
+                                Log::info("SO Sync - Using existing DETAIL", [
+                                    'so_number' => $soNumber,
+                                    'order_code_h' => $orderCodeH,
+                                    'order_code_d' => $orderCodeD,
+                                    'business_unit' => $businessUnitStr,
+                                ]);
                             } else {
                                 // Create new DETAIL for this business unit in SQL Server
-                                $orderCodeD = $this->generateOrderCodeD($forcedAreaCode, $detailIndex);
-                                OrdertakeSalesD::create([
+                                $orderCodeD = $this->generateOrderCodeD($forcedAreaCode, $orderCodeH, $detailIndex);
+                                $detailData = [
                                     'rec_usercreated' => $username,
                                     'rec_userupdate' => $username,
                                     'rec_datecreated' => $now,
@@ -334,8 +353,9 @@ class SoSyncService
                                     'order_sales_name' => $firstBusinessUnitRow->sr_name ?? '',
                                     'order_payment_method' => '0',
                                     'order_business_unit' => $businessUnitStr,
-                                    'import_batch' => $importBatch,
-                                ]);
+                                ];
+                                Log::info("SO Sync - Creating DETAIL", $detailData);
+                                OrdertakeSalesD::create($detailData);
                                 $results['details_created']++;
                                 $detailIndex++;
                             }
@@ -386,7 +406,7 @@ class SoSyncService
                                         $totalAfterDiscPpn = $priceAfterDiscount + $ppnVal;
                                         
                                         // Create PRODUCT record in SQL Server
-                                        OrdertakeProdD::create([
+                                        $productData = [
                                             'rec_usercreated' => $username,
                                             'rec_userupdate' => $username,
                                             'rec_datecreated' => $now,
@@ -399,15 +419,16 @@ class SoSyncService
                                             'order_qty_pcs' => $orderQty,
                                             'order_qty_crd' => 0,
                                             'order_price' => $pricePerPcs, // Harga per pcs
-                                            'order_price_crd' => 0,
-                                            'order_ms_status_order' => '',
+                                            'order_price_crd' => $pricePerPcs, // Sama dengan order_price
+                                            'order_ms_status_order' => '1',
                                             'order_total_value_after_disc_ppn' => $totalAfterDiscPpn,
                                             'discount_percent' => $discountPercent,
                                             'ppn_value' => $ppnPercent,
                                             'discount_val' => $discountVal,
                                             'ppn_val' => $ppnVal,
-                                            'import_batch' => $importBatch,
-                                        ]);
+                                        ];
+                                        Log::info("SO Sync - Creating PRODUCT", $productData);
+                                        OrdertakeProdD::create($productData);
                                         $results['products_created']++;
                                     }
                                     
@@ -527,21 +548,32 @@ class SoSyncService
 
     /**
      * Generate unique order_code_d
-     * Format: TransOrder-{rec_areacode}-{YYYYMMDD}-{Number}
+     * Format: TransOrder-{rec_areacode}-{YYMMDD}-{head_number}-{Number}
+     * Example: TransOrder-TGU0011-260126-0027-0002
      */
-    protected function generateOrderCodeD(string $areaCode, int $index): string
+    protected function generateOrderCodeD(string $areaCode, string $orderCodeH, int $index): string
     {
-        $yearMonthDay = now()->format('Ymd');
-        return "TransOrder-{$areaCode}-{$yearMonthDay}-" . str_pad($index, 4, '0', STR_PAD_LEFT);
+        $yearMonthDay = now()->format('ymd'); // YYMMDD format
+        
+        // Extract head number from order_code_h (e.g., TGU0008-TOr-202602-0001 -> 0001)
+        $headParts = explode('-', $orderCodeH);
+        $headNumber = end($headParts);
+        
+        return "TransOrder-{$areaCode}-{$yearMonthDay}-{$headNumber}-" . str_pad($index, 4, '0', STR_PAD_LEFT);
     }
 
     /**
      * Get next detail index for generating order_code_d
      */
-    protected function getNextDetailIndex(string $areaCode): int
+    protected function getNextDetailIndex(string $areaCode, string $orderCodeH): int
     {
-        $yearMonthDay = now()->format('Ymd');
-        $prefix = "TransOrder-{$areaCode}-{$yearMonthDay}-";
+        $yearMonthDay = now()->format('ymd'); // YYMMDD format
+        
+        // Extract head number from order_code_h
+        $headParts = explode('-', $orderCodeH);
+        $headNumber = end($headParts);
+        
+        $prefix = "TransOrder-{$areaCode}-{$yearMonthDay}-{$headNumber}-";
         
         $lastDetail = OrdertakeSalesD::where('order_code_d', 'like', $prefix . '%')
             ->orderBy('order_code_d', 'desc')
@@ -788,17 +820,34 @@ class SoSyncService
             }
             
             // Get current AR (outstanding) from tgu_tr_invoice_d
-            // Status '01' = unpaid/outstanding invoices
-            $arResult = DB::connection('sqlsrv_tgu')
+            // EXCLUDE invoice yang sudah lunas di tabel TGU_tr_invoice_d_driver (inv_remarks contains 'lunas')
+            $invoices = DB::connection('sqlsrv_tgu')
                 ->table('tgu_tr_invoice_d')
                 ->where('inv_retailer_code', $retailerCode)
                 ->where('inv_statuspay', '01')
-                ->selectRaw('SUM(inv_value - ISNULL(inv_valuepay, 0)) as outstanding')
-                ->first();
+                ->whereRaw('(inv_value - ISNULL(inv_valuepay, 0)) > 0')
+                ->select(['inv_code', 'inv_value', 'inv_valuepay'])
+                ->get();
             
-            if ($arResult) {
-                $currentAr = (float) ($arResult->outstanding ?? 0);
+            // Filter out invoices that are marked "lunas" in Driver table
+            $totalOutstanding = 0;
+            foreach ($invoices as $inv) {
+                // Check if invoice is marked "lunas" in TGU_tr_invoice_d_driver table
+                $driver = DB::connection('sqlsrv_tgu')
+                    ->table('TGU_tr_invoice_d_driver')
+                    ->where('inv_code', $inv->inv_code)
+                    ->select('inv_remarks')
+                    ->first();
+                
+                // Skip if marked as "lunas" in Driver
+                if ($driver && $driver->inv_remarks && stripos($driver->inv_remarks, 'lunas') !== false) {
+                    continue;
+                }
+                
+                $totalOutstanding += ($inv->inv_value - ($inv->inv_valuepay ?? 0));
             }
+            
+            $currentAr = $totalOutstanding;
             
         } catch (\Exception $e) {
             Log::warning("Failed to get credit info for retailer {$retailerCode}: " . $e->getMessage());

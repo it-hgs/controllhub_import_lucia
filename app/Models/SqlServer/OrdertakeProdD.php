@@ -34,7 +34,6 @@ class OrdertakeProdD extends Model
         'ppn_value',
         'discount_val',
         'ppn_val',
-        'import_batch',
     ];
 
     protected $casts = [

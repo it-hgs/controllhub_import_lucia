@@ -21,11 +21,26 @@ class ListSkuHistories extends ListRecords
             ExportAction::make()
                 ->exporter(SkuHistoryExporter::class)
                 ->modifyQueryUsing(function (Builder $query) {
-                    // Reset all previous order by to prevent duplicate order by error
-                    $query->getQuery()->orders = null;
+                    // Get selected primary keys yang akan di-export
+                    $selectedKeys = $query->getQuery()->wheres ?? [];
+                    $primaryKeyValues = [];
                     
-                    // Gunakan struktur query yang sama persis dengan infolist
-                    return $query
+                    // Extract primary key values from WHERE IN conditions
+                    foreach ($selectedKeys as $where) {
+                        if (isset($where['type']) && $where['type'] === 'InRaw' && isset($where['values'])) {
+                            $primaryKeyValues = $where['values'];
+                            break;
+                        } elseif (isset($where['type']) && $where['type'] === 'In' && isset($where['values'])) {
+                            $primaryKeyValues = $where['values'];
+                            break;
+                        }
+                    }
+                    
+                    // Get the base model to create completely fresh query
+                    $model = $query->getModel();
+                    
+                    // Create new query from scratch untuk export dengan semua join yang diperlukan
+                    $freshQuery = $model->newQuery()
                         ->from('TGU_tr_inv_out_h as bkb')
                         ->leftJoin('tgu_pickinglist_rack_h as pl', 'bkb.BKB_code', '=', 'pl.pl_rack_code')
                         ->leftJoin('TGU_dispatch_h as dsp', 'pl.pl_dispaching_h', '=', 'dsp.Dpcth_code_h')
@@ -54,9 +69,26 @@ class ListSkuHistories extends ListRecords
                             END as margin')
                         ])
                         ->where('bkb.inv_out_date', '>=', '2025-01-01')
-                        ->distinct()
-                        ->orderBy('bkb.inv_out_date', 'desc')
-                        ->orderBy('bkb.inv_out_code', 'asc');
+                        ->distinct();
+                    
+                    // Apply selected records filter jika ada (menggunakan alias bkb)
+                    if (!empty($primaryKeyValues)) {
+                        $freshQuery->whereIn('bkb.inv_out_code', $primaryKeyValues);
+                    }
+                    
+                    // Apply filter dari table jika ada (date range filter)
+                    $tableFilters = request()->get('tableFilters');
+                    if ($tableFilters && isset($tableFilters['inv_out_date'])) {
+                        if (!empty($tableFilters['inv_out_date']['date_from'])) {
+                            $freshQuery->whereDate('bkb.inv_out_date', '>=', $tableFilters['inv_out_date']['date_from']);
+                        }
+                        if (!empty($tableFilters['inv_out_date']['date_until'])) {
+                            $freshQuery->whereDate('bkb.inv_out_date', '<=', $tableFilters['inv_out_date']['date_until']);
+                        }
+                    }
+                    
+                    return $freshQuery->orderBy('bkb.inv_out_date', 'desc')
+                                      ->orderBy('bkb.inv_out_code', 'asc');
                 })
                 ->label('Download All Detail CSV')
                 ->icon('heroicon-o-arrow-down-tray')
