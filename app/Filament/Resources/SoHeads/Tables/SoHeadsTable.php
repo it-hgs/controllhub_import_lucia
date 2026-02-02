@@ -20,10 +20,43 @@ use Filament\Tables\Table;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use App\Models\SqlServer\OrdertakeSalesH;
 
 
 class SoHeadsTable
 {
+    /**
+     * Get list of SO numbers that already exist in RCM
+     * 
+     * @return array
+     */
+    public static function getExistingSoNumbersInRcm(): array
+    {
+        return Cache::remember('so_numbers_in_rcm_v1', 300, function () {
+            try {
+                return OrdertakeSalesH::where('rec_status', '1')
+                    ->pluck('so_number')
+                    ->filter()
+                    ->toArray();
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::error('getExistingSoNumbersInRcm failed: ' . $e->getMessage());
+                return [];
+            }
+        });
+    }
+
+    /**
+     * Check if SO number already exists in RCM
+     * 
+     * @param string $soNumber
+     * @return bool
+     */
+    public static function isSoNumberInRcm(string $soNumber): bool
+    {
+        $existingSoNumbers = self::getExistingSoNumbersInRcm();
+        return in_array($soNumber, $existingSoNumbers);
+    }
+
     /**
      * Check if retailer has outstanding debt (gantungan)
      * LOGIC: Invoice ada di tgu_tr_invoice_h_import tapi TIDAK ada di TGU_tr_invoice_d_driver
@@ -284,21 +317,19 @@ class SoHeadsTable
         
         return Cache::remember($cacheKey, self::CACHE_TTL, function () use ($retailerCode) {
             try {
-                $credit = DB::connection('sqlsrv_tgu')
-                    ->table('retailer_company_principal')
-                    ->where('retailer_code_com', $retailerCode)
-                    ->where('active', 'TRUE')
+                $retailer = DB::connection('sqlsrv_tgu')
+                    ->table('tgu_ms_retailer')
+                    ->where('code', $retailerCode)
                     ->select([
                         DB::raw('CAST(ISNULL(credit_limit, 0) AS DECIMAL(18,2)) as credit_limit'),
-                        'to_be_credit_checked',
                         'credit_terms',
                     ])
                     ->first();
                 
                 return [
-                    'credit_limit' => (float) ($credit->credit_limit ?? 0),
-                    'to_be_credit_checked' => ($credit->to_be_credit_checked ?? 'FALSE') === 'TRUE',
-                    'credit_terms' => $credit->credit_terms ?? '',
+                    'credit_limit' => (float) ($retailer->credit_limit ?? 0),
+                    'to_be_credit_checked' => true, // Default true untuk tgu_ms_retailer
+                    'credit_terms' => $retailer->credit_terms ?? '',
                 ];
             } catch (\Throwable $e) {
                 return [
@@ -439,18 +470,9 @@ class SoHeadsTable
                         $totalSku = $soItems->count();
                         $totalAmount = $soItems->sum('order_amt'); // Sudah harga fix dari SO
                         
-                        // Get credit limit from master retailer (tgu_ms_retailer)
-                        try {
-                            $retailer = DB::connection('sqlsrv_tgu')
-                                ->table('tgu_ms_retailer')
-                                ->where('code', $record->retailer_code)
-                                ->select('credit_limit')
-                                ->first();
-                            
-                            $creditLimit = (float) ($retailer->credit_limit ?? 0);
-                        } catch (\Throwable $e) {
-                            $creditLimit = 0;
-                        }
+                        // Get credit limit from retailer_company_principal (same source as column)
+                        $creditData = self::getCachedCreditLimitData($record->retailer_code);
+                        $creditLimit = (float) ($creditData['credit_limit'] ?? 0);
                         
                         // Determine status
                         $percentage = $creditLimit > 0 ? ($totalAmount / $creditLimit) * 100 : 0;
@@ -913,7 +935,11 @@ class SoHeadsTable
                     ->sortable()
                     ->searchable(),
 
-
+                // =====================================================
+                // KOLOM STOCK PER UNIT BISNIS (DISABLED - pakai temp_stock_sku)
+                // Uncomment jika ingin menampilkan stock per unit bisnis
+                // =====================================================
+                /*
                 TextColumn::make('stock_heinz')
                     ->label('Heinz')
                     ->numeric()
@@ -1053,6 +1079,10 @@ class SoHeadsTable
                     })
                     ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok Mitra Bukalapak: {$state}")
                     ->toggleable(isToggledHiddenByDefault: true),
+                */
+                // =====================================================
+                // END KOLOM STOCK PER UNIT BISNIS
+                // =====================================================
 
                 TextColumn::make('available_stock')
                     ->label('Stok Tersedia')
@@ -1077,6 +1107,8 @@ class SoHeadsTable
                         return "Stok mencukupi: {$state}";
                     }),
 
+                // Kolom Unit Bisnis (hidden - tidak digunakan karena stock diambil dari temp_stock_sku total)
+                /*
                 TextColumn::make('preferred_unit_bisnis')
                     ->label('Unit Bisnis')
                     ->badge()
@@ -1096,6 +1128,7 @@ class SoHeadsTable
                     ->placeholder('-')
                     ->sortable()
                     ->searchable(),
+                */
 
                 TextColumn::make('upload_status')
                     ->label('Upload')
@@ -1132,9 +1165,8 @@ class SoHeadsTable
                     ]),
                 SelectFilter::make('so_status')
                     ->options([
-                        'Credit Checked' => 'Credit Checked',
-                        'Pending' => 'Pending',
-                        'Cancelled' => 'Cancelled',
+                        'Closed' => 'Closed',
+                        'Rejected' => 'Rejected',
                     ]),
                 SelectFilter::make('upload_status')
                     ->options([
@@ -1466,133 +1498,59 @@ class SoHeadsTable
                             try {
                                 $skuList = $skuCodes->map(fn($v) => "'" . str_replace("'", "''", $v) . "'")->implode(',');
 
-                                // Daftar semua unit bisnis yang aktif
-                                $unitBisnisList = \App\Models\SoHead::UNIT_BISNIS_LIST;
-                                $unitBisnisColumnMap = \App\Models\SoHead::UNIT_BISNIS_COLUMN_MAP;
-                                
-                                // Query stock dari temp_stock_sku - ambil HANYA record terbaru per SKU per bisnis
-                                $stockDataByUnitBisnis = [];
-                                foreach ($unitBisnisList as $ubKey => $ubLabel) {
-                                    // Escape bisnis name for SQL
-                                    $ubKeyEscaped = str_replace("'", "''", $ubKey);
-                                    
-                                    $sql = "
+                                // Query stock dari temp_stock_sku - ambil record terbaru per SKU
+                                // Logic: Jika ada 2 SKU sama tapi beda waktu, ambil yang created_at terbaru
+                                $sql = "
+                                    SELECT 
+                                        sku_order,
+                                        stock_akhir
+                                    FROM (
                                         SELECT 
-                                            sku_order as ms_product_business_order_code,
-                                            stock_akhir as total_stock
-                                        FROM (
-                                            SELECT 
-                                                sku_order,
-                                                stock_akhir,
-                                                ROW_NUMBER() OVER (
-                                                    PARTITION BY sku_order, areacode
-                                                    ORDER BY created_at DESC
-                                                ) AS RN
-                                            FROM temp_stock_sku WITH (NOLOCK)
-                                            WHERE sku_order IN ({$skuList})
-                                              AND areacode = '{$areaCode}'
-                                              AND UPPER(LTRIM(RTRIM(bisnis))) = '{$ubKeyEscaped}'
-                                        ) sub
-                                        WHERE sub.RN = 1
-                                    ";
-                                    $stockDataByUnitBisnis[$ubKey] = collect(\Illuminate\Support\Facades\DB::connection('sqlsrv_tgu')
-                                        ->select($sql))
-                                        ->keyBy(fn($item) => strtolower(trim($item->ms_product_business_order_code)));
-                                }
-
-                                // GROUP BY SO NUMBER - untuk menentukan unit bisnis per SO
-                                $recordsBySoNumber = $soRecords->groupBy('so_number');
+                                            sku_order,
+                                            stock_akhir,
+                                            ROW_NUMBER() OVER (
+                                                PARTITION BY sku_order
+                                                ORDER BY created_at DESC
+                                            ) AS RN
+                                        FROM temp_stock_sku WITH (NOLOCK)
+                                        WHERE sku_order IN ({$skuList})
+                                          AND areacode = '{$areaCode}'
+                                    ) sub
+                                    WHERE sub.RN = 1
+                                ";
                                 
-                                // Priority order untuk menentukan unit bisnis terbaik
-                                $priorityOrder = ['HEINZ PROJECT', 'HEINZ', 'MULTI', 'TRADING', 'DAI', 'JAPFA', 'UNILEVER', 'GAIN YUM', 'BUKAMART', 'MITRA BUKALAPAK'];
-                                
-                                foreach ($recordsBySoNumber as $soNumber => $soRows) {
-                                    // First pass: collect stock data for all SKUs in this SO
-                                    $skuStockData = [];
-                                    $soUnitBisnisWithStock = [];
-                                    
-                                    foreach ($soRows as $so) {
-                                        $sku = strtolower(trim($so->principal_stock_keeping_unit ?? ''));
-                                        if (empty($sku)) continue;
-                                        
-                                        $stockPerUb = [];
-                                        foreach ($unitBisnisList as $ubKey => $ubLabel) {
-                                            $stockRecord = $stockDataByUnitBisnis[$ubKey]->get($sku);
-                                            $stockValue = $stockRecord ? (int) $stockRecord->total_stock : 0;
-                                            $stockPerUb[$ubKey] = $stockValue;
-                                            
-                                            // Track which unit bisnis has stock for this SO
-                                            if ($stockValue > 0 && !in_array($ubKey, $soUnitBisnisWithStock)) {
-                                                $soUnitBisnisWithStock[] = $ubKey;
-                                            }
-                                        }
-                                        
-                                        $skuStockData[$so->id] = $stockPerUb;
-                                    }
-                                    
-                                    // Tentukan unit bisnis terbaik untuk seluruh SO berdasarkan priority
-                                    $soUnitBisnis = null;
-                                    foreach ($priorityOrder as $ubKey) {
-                                        if (in_array($ubKey, $soUnitBisnisWithStock)) {
-                                            $soUnitBisnis = $unitBisnisList[$ubKey] ?? $ubKey;
-                                            $soUnitBisnisKey = $ubKey;
-                                            break;
-                                        }
-                                    }
-                                    
-                                    // Fallback jika tidak ada stock sama sekali
-                                    if ($soUnitBisnis === null) {
-                                        $soUnitBisnis = 'Heinz';
-                                        $soUnitBisnisKey = 'HEINZ';
-                                    }
-                                    
-                                    // Second pass: update each record
-                                    foreach ($soRows as $so) {
-                                        $sku = strtolower(trim($so->principal_stock_keeping_unit ?? ''));
-                                        
-                                        if (empty($sku)) {
-                                            $nullStocks = [];
-                                            foreach ($unitBisnisColumnMap as $col) {
-                                                $nullStocks[$col] = null;
-                                            }
-                                            $so->update(array_merge([
-                                                'is_sku_valid' => null, 
-                                                'available_stock' => null,
-                                                'stock_by_unit_bisnis' => null,
-                                            ], $nullStocks));
-                                            continue;
-                                        }
-                                        
-                                        $stockPerUb = $skuStockData[$so->id] ?? [];
-                                        
-                                        // Hitung total stock dari SEMUA unit bisnis
-                                        $totalStock = array_sum($stockPerUb);
-                                        $isValid = $totalStock > 0;
-                                        
-                                        // Available stock = TOTAL dari semua unit bisnis
-                                        $availableStock = $totalStock;
-                                        
-                                        // Build update array dengan semua kolom stock
-                                        $updates = [
-                                            'is_sku_valid' => $isValid,
-                                            'available_stock' => $availableStock,
-                                            'preferred_unit_bisnis' => $soUnitBisnis,
-                                            'stock_by_unit_bisnis' => $stockPerUb,
-                                        ];
-                                        
-                                        // Update kolom stock individual
-                                        foreach ($unitBisnisColumnMap as $ubKey => $column) {
-                                            $updates[$column] = $stockPerUb[$ubKey] ?? 0;
-                                        }
+                                $stockData = collect(\Illuminate\Support\Facades\DB::connection('sqlsrv_tgu')
+                                    ->select($sql))
+                                    ->keyBy(fn($item) => strtolower(trim($item->sku_order)));
 
-                                        if (!$isValid) {
-                                            $errors[] = $so->principal_stock_keeping_unit;
-                                            $msgAppend = " SKU {$so->principal_stock_keeping_unit} tidak tersedia di stok area {$areaCode}.";
-                                            $updates['upload_message'] = trim(($so->upload_message ?? '') . $msgAppend);
-                                        }
-
-                                        $so->update($updates);
+                                // Update each record
+                                foreach ($soRecords as $so) {
+                                    $sku = strtolower(trim($so->principal_stock_keeping_unit ?? ''));
+                                    
+                                    if (empty($sku)) {
+                                        $so->update([
+                                            'is_sku_valid' => null, 
+                                            'available_stock' => null,
+                                        ]);
+                                        continue;
                                     }
+                                    
+                                    $stockRecord = $stockData->get($sku);
+                                    $totalStock = $stockRecord ? (int) $stockRecord->stock_akhir : 0;
+                                    $isValid = $totalStock > 0;
+                                    
+                                    $updates = [
+                                        'is_sku_valid' => $isValid,
+                                        'available_stock' => $totalStock,
+                                    ];
+
+                                    if (!$isValid) {
+                                        $errors[] = $so->principal_stock_keeping_unit;
+                                        $msgAppend = " SKU {$so->principal_stock_keeping_unit} tidak tersedia di stok area {$areaCode}.";
+                                        $updates['upload_message'] = trim(($so->upload_message ?? '') . $msgAppend);
+                                    }
+
+                                    $so->update($updates);
                                 }
 
                             } catch (\Throwable $e) {
@@ -1711,9 +1669,94 @@ class SoHeadsTable
                                 return;
                             }
                             
+                            // ========== VALIDASI GANTUNGAN ==========
+                            $retailersWithGantungan = [];
+                            $cleanRecords = $pendingSO->filter(function ($record) use (&$retailersWithGantungan) {
+                                $retailerCode = $record->retailer_code;
+                                
+                                if (isset($retailersWithGantungan[$retailerCode])) {
+                                    return false;
+                                }
+                                
+                                $outstanding = self::getRetailerOutstanding($retailerCode);
+                                if ($outstanding > 0) {
+                                    $retailersWithGantungan[$retailerCode] = [
+                                        'name' => $record->business_name,
+                                        'outstanding' => $outstanding,
+                                    ];
+                                    return false;
+                                }
+                                
+                                return true;
+                            });
+                            
+                            if (!empty($retailersWithGantungan)) {
+                                $gantunganList = collect($retailersWithGantungan)
+                                    ->take(5)
+                                    ->map(fn($r, $code) => "• {$r['name']} ({$code}): Rp " . number_format($r['outstanding'], 0, ',', '.'))
+                                    ->implode("\n");
+                                
+                                $skippedCount = $pendingSO->count() - $cleanRecords->count();
+                                
+                                Notification::make()
+                                    ->title('⚠️ SO dengan Gantungan Dilewati')
+                                    ->body("{$skippedCount} SO dilewati karena customer memiliki hutang:\n\n{$gantunganList}")
+                                    ->warning()
+                                    ->persistent()
+                                    ->send();
+                            }
+                            // ========================================
+                            
+                            // ========== VALIDASI DUPLICATE SO ==========
+                            $existingSoInRcm = self::getExistingSoNumbersInRcm();
+                            $duplicateSoNumbers = [];
+                            
+                            $noDuplicateRecords = $cleanRecords->filter(function ($record) use ($existingSoInRcm, &$duplicateSoNumbers) {
+                                $soNumber = $record->so_number;
+                                
+                                if (in_array($soNumber, $existingSoInRcm)) {
+                                    if (!in_array($soNumber, $duplicateSoNumbers)) {
+                                        $duplicateSoNumbers[] = $soNumber;
+                                    }
+                                    return false;
+                                }
+                                
+                                return true;
+                            });
+                            
+                            if (!empty($duplicateSoNumbers)) {
+                                $duplicateList = collect($duplicateSoNumbers)
+                                    ->take(5)
+                                    ->map(fn($so) => "• {$so}")
+                                    ->implode("\n");
+                                
+                                $skippedDuplicateCount = $cleanRecords->count() - $noDuplicateRecords->count();
+                                $totalDuplicates = count($duplicateSoNumbers);
+                                
+                                Notification::make()
+                                    ->title('⚠️ SO Sudah Ada di RCM Dilewati')
+                                    ->body("{$skippedDuplicateCount} SO dilewati karena sudah ada di RCM:\n\n{$duplicateList}" . ($totalDuplicates > 5 ? "\n... +" . ($totalDuplicates - 5) . " lainnya" : ""))
+                                    ->warning()
+                                    ->persistent()
+                                    ->send();
+                            }
+                            
+                            $cleanRecords = $noDuplicateRecords;
+                            // ==========================================
+                            
+                            if ($cleanRecords->isEmpty()) {
+                                Notification::make()
+                                    ->title('❌ Tidak Ada SO yang Bisa Dikirim')
+                                    ->body('Semua SO memiliki gantungan atau sudah ada di RCM.')
+                                    ->danger()
+                                    ->persistent()
+                                    ->send();
+                                return;
+                            }
+                            
                             /** @var \App\Services\SoSyncService $service */
                             $service = app(\App\Services\SoSyncService::class);
-                            $result = $service->syncMultiple($pendingSO->pluck('id')->toArray(), $forcedAreaCode);
+                            $result = $service->syncMultiple($cleanRecords->pluck('id')->toArray(), $forcedAreaCode);
                             
                             Notification::make()
                                 ->title('Kirim Semua Selesai')
@@ -1806,6 +1849,18 @@ class SoHeadsTable
                         }
                         // ============================================
                         
+                        // ========== VALIDASI DUPLICATE SO (SUDAH DI RCM) ==========
+                        if (self::isSoNumberInRcm($record->so_number)) {
+                            Notification::make()
+                                ->title('❌ SO Sudah Ada di RCM')
+                                ->body("SO {$record->so_number} sudah pernah dikirim ke RCM.\n\nTidak dapat mengirim SO yang sama dua kali.")
+                                ->danger()
+                                ->persistent()
+                                ->send();
+                            return;
+                        }
+                        // ========================================================
+                        
                         // Notifikasi mulai proses
                         Notification::make()
                             ->title('🔄 Memproses...')
@@ -1836,7 +1891,7 @@ class SoHeadsTable
             ->toolbarActions([
                 BulkActionGroup::make([
                     // =====================================================
-                    // BULK ACTION: VALIDASI STOCK YANG DIPILIH
+                    // BULK ACTION: VALIDASI STOCK YANG DIPILIH (menggunakan temp_stock_sku)
                     // =====================================================
                     \Filament\Actions\BulkAction::make('validateSelectedStock')
                         ->label('🔍 Validasi Stock')
@@ -1844,7 +1899,7 @@ class SoHeadsTable
                         ->color('info')
                         ->requiresConfirmation()
                         ->modalHeading('Validasi Stock SO yang Dipilih')
-                        ->modalDescription('Sistem akan mengecek ketersediaan stok untuk semua unit bisnis pada SO yang dipilih.')
+                        ->modalDescription('Sistem akan mengecek ketersediaan stok dari temp_stock_sku.')
                         ->modalSubmitActionLabel('Ya, Validasi Sekarang')
                         ->action(function (\Illuminate\Support\Collection $records) {
                             if ($records->isEmpty()) {
@@ -1857,10 +1912,6 @@ class SoHeadsTable
 
                             $errors = [];
                             $noAreaErrors = [];
-                            $areaRackMapping = config('warehouse.area_rack_prefix', []);
-                            $unitBisnisList = \App\Models\SoHead::UNIT_BISNIS_LIST;
-                            $unitBisnisColumnMap = \App\Models\SoHead::UNIT_BISNIS_COLUMN_MAP;
-                            $priorityOrder = ['HEINZ PROJECT', 'HEINZ', 'MULTI', 'TRADING', 'DAI', 'JAPFA', 'UNILEVER', 'GAIN YUM', 'BUKAMART', 'MITRA BUKALAPAK'];
 
                             // Group by area
                             $groupedByArea = $records->groupBy('rec_areacode');
@@ -1868,28 +1919,11 @@ class SoHeadsTable
                             foreach ($groupedByArea as $areaCode => $soRecords) {
                                 if (empty($areaCode)) {
                                     foreach ($soRecords as $so) {
-                                        $nullStocks = [];
-                                        foreach ($unitBisnisColumnMap as $col) {
-                                            $nullStocks[$col] = null;
-                                        }
-                                        $so->update(array_merge([
-                                            'is_sku_valid' => null,
-                                            'available_stock' => null,
-                                            'stock_by_unit_bisnis' => null,
-                                        ], $nullStocks));
-                                        $noAreaErrors[] = $so->so_number;
-                                    }
-                                    continue;
-                                }
-
-                                $rackPrefixes = $areaRackMapping[$areaCode] ?? [];
-                                if (empty($rackPrefixes)) {
-                                    foreach ($soRecords as $so) {
                                         $so->update([
                                             'is_sku_valid' => null,
                                             'available_stock' => null,
-                                            'upload_message' => trim(($so->upload_message ?? '') . " Area {$areaCode} tidak memiliki mapping rak."),
                                         ]);
+                                        $noAreaErrors[] = $so->so_number;
                                     }
                                     continue;
                                 }
@@ -1898,125 +1932,58 @@ class SoHeadsTable
                                 if ($skuCodes->isEmpty()) continue;
 
                                 try {
-                                    $rackConditions = collect($rackPrefixes)
-                                        ->map(fn($prefix) => "rack.ms_rack_code LIKE '" . str_replace("'", "''", $prefix) . "%'")
-                                        ->implode(' OR ');
                                     $skuList = $skuCodes->map(fn($v) => "'" . str_replace("'", "''", $v) . "'")->implode(',');
-
-                                    $baseQuery = "
+                                    
+                                    // Query dari temp_stock_sku - Ambil record terbaru per SKU per Area
+                                    // Logic: Jika ada 2 SKU sama tapi beda waktu, ambil yang created_at terbaru
+                                    $sql = "
                                         SELECT 
-                                            sub.ms_product_business_order_code,
-                                            SUM(sub.Stock_akhir) as total_stock
+                                            sku_order,
+                                            stock_akhir
                                         FROM (
-                                            SELECT
-                                                rack.ms_product_business_code,
-                                                rack.ms_product_business_order_code,
-                                                rack.ms_rack_code,
-                                                rack.Stock_akhir,
+                                            SELECT 
+                                                sku_order,
+                                                stock_akhir,
                                                 ROW_NUMBER() OVER (
-                                                    PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_rack_code
-                                                    ORDER BY rack.rec_dateupdate DESC
+                                                    PARTITION BY sku_order
+                                                    ORDER BY created_at DESC
                                                 ) AS RN
-                                            FROM TGU_tr_inv_main_mutasi_rack rack
-                                            INNER JOIN tgu_ms_rack_internal ri 
-                                                ON rack.ms_rack_code = ri.rack_internal_code
-                                            WHERE rack.ms_rack_code != 'Transit'
-                                              AND ({$rackConditions})
-                                              AND rack.ms_product_business_order_code IN ({$skuList})
-                                              AND rack.rec_areacode = '{$areaCode}'
-                                              AND UPPER(rack.unit_bisnis) = :unitBisnis
-                                              AND ri.rack_active != 0
-                                              AND ri.rack_branch = '{$areaCode}'
+                                            FROM temp_stock_sku WITH (NOLOCK)
+                                            WHERE sku_order IN ({$skuList})
+                                              AND areacode = '{$areaCode}'
                                         ) sub
-                                        WHERE sub.RN = 1 AND sub.Stock_akhir > 0
-                                        GROUP BY sub.ms_product_business_order_code
+                                        WHERE sub.RN = 1
                                     ";
+                                    
+                                    $stockData = collect(\Illuminate\Support\Facades\DB::connection('sqlsrv_tgu')
+                                        ->select($sql))
+                                        ->keyBy(fn($item) => strtolower(trim($item->sku_order)));
 
-                                    $stockDataByUnitBisnis = [];
-                                    foreach ($unitBisnisList as $ubKey => $ubLabel) {
-                                        $sql = str_replace(':unitBisnis', "'" . $ubKey . "'", $baseQuery);
-                                        $stockDataByUnitBisnis[$ubKey] = collect(\Illuminate\Support\Facades\DB::connection('sqlsrv_tgu')
-                                            ->select($sql))
-                                            ->keyBy(fn($item) => strtolower(trim($item->ms_product_business_order_code)));
-                                    }
-
-                                    $recordsBySoNumber = $soRecords->groupBy('so_number');
-
-                                    foreach ($recordsBySoNumber as $soNumber => $soRows) {
-                                        $skuStockData = [];
-                                        $soUnitBisnisWithStock = [];
-
-                                        foreach ($soRows as $so) {
-                                            $sku = strtolower(trim($so->principal_stock_keeping_unit ?? ''));
-                                            if (empty($sku)) continue;
-
-                                            $stockPerUb = [];
-                                            foreach ($unitBisnisList as $ubKey => $ubLabel) {
-                                                $stockRecord = $stockDataByUnitBisnis[$ubKey]->get($sku);
-                                                $stockValue = $stockRecord ? (int) $stockRecord->total_stock : 0;
-                                                $stockPerUb[$ubKey] = $stockValue;
-                                                if ($stockValue > 0 && !in_array($ubKey, $soUnitBisnisWithStock)) {
-                                                    $soUnitBisnisWithStock[] = $ubKey;
-                                                }
-                                            }
-                                            $skuStockData[$so->id] = $stockPerUb;
+                                    foreach ($soRecords as $so) {
+                                        $sku = strtolower(trim($so->principal_stock_keeping_unit ?? ''));
+                                        if (empty($sku)) {
+                                            $so->update([
+                                                'is_sku_valid' => null,
+                                                'available_stock' => null,
+                                            ]);
+                                            continue;
                                         }
 
-                                        $soUnitBisnis = null;
-                                        $soUnitBisnisKey = 'HEINZ';
-                                        foreach ($priorityOrder as $ubKey) {
-                                            if (in_array($ubKey, $soUnitBisnisWithStock)) {
-                                                $soUnitBisnis = $unitBisnisList[$ubKey] ?? $ubKey;
-                                                $soUnitBisnisKey = $ubKey;
-                                                break;
-                                            }
+                                        $stockRecord = $stockData->get($sku);
+                                        $totalStock = $stockRecord ? (int) $stockRecord->stock_akhir : 0;
+                                        $isValid = $totalStock > 0;
+
+                                        $updates = [
+                                            'is_sku_valid' => $isValid,
+                                            'available_stock' => $totalStock,
+                                        ];
+
+                                        if (!$isValid) {
+                                            $errors[] = $so->principal_stock_keeping_unit;
+                                            $updates['upload_message'] = trim(($so->upload_message ?? '') . " SKU {$so->principal_stock_keeping_unit} tidak tersedia di stok area {$areaCode}.");
                                         }
-                                        if ($soUnitBisnis === null) {
-                                            $soUnitBisnis = 'Heinz';
-                                        }
 
-                                        foreach ($soRows as $so) {
-                                            $sku = strtolower(trim($so->principal_stock_keeping_unit ?? ''));
-                                            if (empty($sku)) {
-                                                $nullStocks = [];
-                                                foreach ($unitBisnisColumnMap as $col) {
-                                                    $nullStocks[$col] = null;
-                                                }
-                                                $so->update(array_merge([
-                                                    'is_sku_valid' => null,
-                                                    'available_stock' => null,
-                                                    'stock_by_unit_bisnis' => null,
-                                                ], $nullStocks));
-                                                continue;
-                                            }
-
-                                            $stockPerUb = $skuStockData[$so->id] ?? [];
-                                            
-                                            // Hitung total stock dari SEMUA unit bisnis
-                                            $totalStock = array_sum($stockPerUb);
-                                            $isValid = $totalStock > 0;
-                                            
-                                            // Available stock = TOTAL dari semua unit bisnis
-                                            $availableStock = $totalStock;
-
-                                            $updates = [
-                                                'is_sku_valid' => $isValid,
-                                                'available_stock' => $availableStock,
-                                                'preferred_unit_bisnis' => $soUnitBisnis,
-                                                'stock_by_unit_bisnis' => $stockPerUb,
-                                            ];
-
-                                            foreach ($unitBisnisColumnMap as $ubKey => $column) {
-                                                $updates[$column] = $stockPerUb[$ubKey] ?? 0;
-                                            }
-
-                                            if (!$isValid) {
-                                                $errors[] = $so->principal_stock_keeping_unit;
-                                                $updates['upload_message'] = trim(($so->upload_message ?? '') . " SKU {$so->principal_stock_keeping_unit} tidak tersedia di stok area {$areaCode}.");
-                                            }
-
-                                            $so->update($updates);
-                                        }
+                                        $so->update($updates);
                                     }
                                 } catch (\Throwable $e) {
                                     \Filament\Notifications\Notification::make()
@@ -2029,7 +1996,6 @@ class SoHeadsTable
                             }
 
                             // Notifications
-                            $currentUser = \Illuminate\Support\Facades\Auth::user();
                             $totalRecords = $records->count();
 
                             if (!empty($noAreaErrors)) {
@@ -2056,7 +2022,7 @@ class SoHeadsTable
                             } else if (empty($noAreaErrors)) {
                                 \Filament\Notifications\Notification::make()
                                     ->title('✅ Validasi Stock Sukses')
-                                    ->body("{$totalRecords} SO telah divalidasi. Semua SKU memiliki stok!")
+                                    ->body("{$totalRecords} SO telah divalidasi dari temp_stock_sku. Semua SKU memiliki stok!")
                                     ->success()
                                     ->send();
                             }
@@ -2398,6 +2364,56 @@ class SoHeadsTable
                             // Use original cleanRecords (not filtered by credit limit)
                             // Credit limit validation is warning only, SO will require approval
                             // ============================================
+                            
+                            // ========== VALIDASI DUPLICATE SO (SUDAH DI RCM) ==========
+                            $existingSoInRcm = self::getExistingSoNumbersInRcm();
+                            $duplicateSoNumbers = [];
+                            
+                            $noDuplicateRecords = $cleanRecords->filter(function ($record) use ($existingSoInRcm, &$duplicateSoNumbers) {
+                                $soNumber = $record->so_number;
+                                
+                                if (in_array($soNumber, $existingSoInRcm)) {
+                                    if (!in_array($soNumber, $duplicateSoNumbers)) {
+                                        $duplicateSoNumbers[] = $soNumber;
+                                    }
+                                    return false; // Sudah ada di RCM, skip
+                                }
+                                
+                                return true;
+                            });
+                            
+                            // Notifikasi SO yang sudah ada di RCM
+                            if (!empty($duplicateSoNumbers)) {
+                                $duplicateList = collect($duplicateSoNumbers)
+                                    ->take(5)
+                                    ->map(fn($so) => "• {$so}")
+                                    ->implode("\n");
+                                
+                                $skippedDuplicateCount = $cleanRecords->count() - $noDuplicateRecords->count();
+                                $totalDuplicates = count($duplicateSoNumbers);
+                                
+                                \Filament\Notifications\Notification::make()
+                                    ->title('⚠️ SO Sudah Ada di RCM Dilewati')
+                                    ->body("{$skippedDuplicateCount} SO dilewati karena sudah ada di RCM:\n\n{$duplicateList}" . ($totalDuplicates > 5 ? "\n... +" . ($totalDuplicates - 5) . " lainnya" : ""))
+                                    ->warning()
+                                    ->persistent()
+                                    ->send();
+                            }
+                            
+                            // Jika semua SO sudah duplicate
+                            if ($noDuplicateRecords->isEmpty()) {
+                                \Filament\Notifications\Notification::make()
+                                    ->title('❌ Tidak Ada SO yang Bisa Dikirim')
+                                    ->body('Semua SO sudah pernah dikirim ke RCM.')
+                                    ->danger()
+                                    ->persistent()
+                                    ->send();
+                                return;
+                            }
+                            
+                            // Update cleanRecords to exclude duplicates
+                            $cleanRecords = $noDuplicateRecords;
+                            // ========================================================
                             
                             // Notifikasi mulai proses
                             \Filament\Notifications\Notification::make()

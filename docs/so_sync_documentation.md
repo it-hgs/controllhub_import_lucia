@@ -1,6 +1,6 @@
 # Dokumentasi SO Sync ke RCM (3 Tabel)
 
-**Last Updated:** 2026-01-23
+**Last Updated:** 2026-02-02
 
 ## Changelog
 
@@ -9,6 +9,15 @@
 | 2025-01-21 | Initial documentation |
 | 2026-01-23 | Updated Credit Limit source dari `retailer_company_principal` |
 | 2026-01-23 | Added implementation status & method references |
+| 2026-02-02 | **Fixed:** Minimum order validation (per-SO total, bukan per-detail) |
+| 2026-02-02 | **Fixed:** Credit limit validation (exclude invoices marked "lunas" in Driver table) |
+| 2026-02-02 | **Fixed:** Removed `import_batch` from DETAIL & PRODUCT tables (column doesn't exist) |
+| 2026-02-02 | **Updated:** order_code_d format: `TransOrder-{area}-{YYMMDD}-{head_number}-{detail_number}` |
+| 2026-02-02 | **Updated:** order_price_crd now uses same value as order_price |
+| 2026-02-02 | **Added:** Master Price lookup dari `tgu_ms_product_price` dan `tgu_ms_product_Business` |
+| 2026-02-02 | **Simplified:** Queue configuration - sekarang pakai default queue, cukup `php artisan queue:work` |
+| 2026-02-02 | **Added:** Duplicate SO validation di SoHeadsTable.php (block SO yang sudah ada di RCM) |
+| 2026-02-02 | **Updated:** ListSoHeads.php tabs - tambah tab "Duplicate (Sudah di RCM)" dan "< Rp 55rb" |
 
 ## Ringkasan
 
@@ -121,16 +130,23 @@ order_code_h: TGU0011-TOr-202512-0062
 
 ## Mapping Kolom
 
-| RCM Kolom                  | Sumber                                                |
-| -------------------------- | ----------------------------------------------------- |
-| `order_code_h`             | Generated: `{area}-TOr-{YYYYMM}-{XXXX}`               |
-| `order_code_d`             | Generated: `TransOrder-{area}-{YYMMDD}-{XXXX}-{XXXX}` |
-| `order_outlet_code`        | CSV `retailer_code`                                   |
-| `order_prod_code`          | CSV `principal_stock_keeping_unit`                    |
-| `order_qty_pcs`            | CSV `order_quantity`                                  |
-| `order_price`              | CSV `invoice_amt`                                     |
-| `order_latitude/longitude` | Dari `tgu_ms_retailer`                                |
-| `order_business_unit`      | Dipilih user saat sync                                |
+| RCM Kolom                  | Sumber                                                | Status |
+| -------------------------- | ----------------------------------------------------- | ------ |
+| `order_code_h`             | Generated: `{area}-TOr-{YYYYMM}-{XXXX}`               | ✅ |
+| `order_code_d`             | Generated: `TransOrder-{area}-{YYMMDD}-{head_number}-{XXXX}` | ✅ Updated |
+| `order_outlet_code`        | CSV `retailer_code`                                   | ✅ |
+| `order_prod_code`          | CSV `principal_stock_keeping_unit`                    | ✅ |
+| `order_qty_pcs`            | CSV `order_quantity`                                  | ✅ |
+| `order_qty_crd`            | Hardcoded `0` (semua dalam pcs)                       | ✅ |
+| `order_price`              | Master: `tgu_ms_product_price.Price_pcs`              | ✅ |
+| `order_price_crd`          | Same as `order_price` (Price_pcs)                     | ✅ Updated |
+| `order_latitude/longitude` | Dari `tgu_ms_retailer`                                | ✅ |
+| `order_business_unit`      | Dipilih user saat sync                                | ✅ |
+| `order_total_value_after_disc_ppn` | Calculated: `(price * qty - discount) + PPN 11%` | ✅ |
+| `discount_percent`         | CSV `invoice_discount` atau `0`                       | ✅ |
+| `ppn_value`                | Hardcoded `11` (11%)                                  | ✅ |
+| `discount_val`             | Calculated: `total * discount%`                       | ✅ |
+| `ppn_val`                  | Calculated: `(total - discount) * 11%`                | ✅ |
 
 ---
 
@@ -145,7 +161,7 @@ order_code_h: TGU0011-TOr-202512-0062
 
 ## Queue Configuration
 
-SO Import menggunakan queue **terpisah** dari queue default untuk menghindari blocking proses lain.
+SO Import menggunakan queue **database** dengan default queue name.
 
 ### Konfigurasi Queue di Importer
 
@@ -156,10 +172,7 @@ public function getJobConnection(): ?string
     return 'database';  // Menggunakan database queue
 }
 
-public function getJobQueue(): ?string
-{
-    return 'imports';   // Queue name khusus untuk import
-}
+// Queue name tidak perlu di-override, akan pakai 'default'
 
 public function getJobRetryUntil(): ?CarbonInterface
 {
@@ -172,14 +185,8 @@ public function getJobRetryUntil(): ?CarbonInterface
 #### Local Development
 
 ```bash
-# Jalankan queue untuk default saja
-php artisan queue:work database --queue=default
-
-# Jalankan queue untuk imports saja (SO Import)
-php artisan queue:work database --queue=imports
-
-# Atau gabung keduanya
-php artisan queue:work database --queue=default,imports
+# Cukup jalankan ini untuk memproses semua jobs (termasuk import)
+php artisan queue:work
 ```
 
 #### Production/VPS dengan Supervisor
@@ -187,9 +194,9 @@ php artisan queue:work database --queue=default,imports
 Buat file config di `/etc/supervisor/conf.d/dome-worker.conf`:
 
 ```ini
-[program:dome-queue-default]
+[program:dome-queue]
 process_name=%(program_name)s_%(process_num)02d
-command=php /var/www/dome/artisan queue:work database --queue=default --sleep=3 --tries=3 --max-time=3600
+command=php /var/www/dome/artisan queue:work --sleep=3 --tries=3 --max-time=3600
 autostart=true
 autorestart=true
 stopasgroup=true
@@ -197,19 +204,7 @@ killasgroup=true
 numprocs=1
 user=www-data
 redirect_stderr=true
-stdout_logfile=/var/www/dome/storage/logs/queue-default.log
-
-[program:dome-queue-imports]
-process_name=%(program_name)s_%(process_num)02d
-command=php /var/www/dome/artisan queue:work database --queue=imports --sleep=3 --tries=3 --max-time=3600
-autostart=true
-autorestart=true
-stopasgroup=true
-killasgroup=true
-numprocs=1
-user=www-data
-redirect_stderr=true
-stdout_logfile=/var/www/dome/storage/logs/queue-imports.log
+stdout_logfile=/var/www/dome/storage/logs/queue.log
 ```
 
 Kemudian jalankan:
@@ -217,8 +212,7 @@ Kemudian jalankan:
 ```bash
 sudo supervisorctl reread
 sudo supervisorctl update
-sudo supervisorctl start dome-queue-default:*
-sudo supervisorctl start dome-queue-imports:*
+sudo supervisorctl start dome-queue:*
 ```
 
 #### Docker (Optional)
@@ -228,7 +222,7 @@ Tambahkan service di `docker-compose.yml`:
 ```yaml
 queue-worker:
     build: .
-    command: php artisan queue:work database --queue=default,imports --sleep=3 --tries=3
+    command: php artisan queue:work --sleep=3 --tries=3
     depends_on:
         - postgres
     volumes:
@@ -236,7 +230,74 @@ queue-worker:
     restart: unless-stopped
 ```
 
-> ⚠️ **Penting**: Jika hanya menjalankan `php artisan queue:work` tanpa `--queue=imports`, maka job import SO **tidak akan diproses**!
+> ✅ **Simplified (02 Feb 2026)**: Sekarang cukup jalankan `php artisan queue:work` untuk memproses semua jobs termasuk import SO.
+
+---
+
+## Price Calculation (Updated 2026-02-02)
+
+### Data Source untuk Harga
+
+Harga diambil dari **SQL Server master tables** dengan prioritas:
+
+| Prioritas | Tabel | Kolom | Keterangan |
+|-----------|-------|-------|------------|
+| 1 | `tgu_ms_product_price` | `Price_pcs` | Harga per pcs terbaru (by `rec_dateupdate`) |
+| 2 | `tgu_ms_product_Business` | `SKU_Hargajual_pcs` | Alternatif jika tidak ada di price table |
+
+### Lookup Logic
+
+```php
+// 1. Lookup ke tgu_ms_product_price (latest by rec_dateupdate)
+$productPrice = ProductPrice::getLatestPrice($skuCode, $branchCode);
+$pricePerPcs = $productPrice->Price_pcs ?? 0;
+```
+
+### Perhitungan PRODUCT Record
+
+```
+order_price          = Price_pcs (dari master)
+order_price_crd      = Price_pcs (sama dengan order_price)
+order_qty_pcs        = order_quantity (dari CSV)
+order_qty_crd        = 0 (hardcoded, semua dalam pcs)
+
+total                = order_price × order_qty_pcs
+discount_val         = total × (discount_percent / 100)
+price_after_discount = total - discount_val
+ppn_val              = price_after_discount × 11%
+order_total_value_after_disc_ppn = price_after_discount + ppn_val
+```
+
+### Contoh Perhitungan
+
+| Field | Nilai | Perhitungan |
+|-------|-------|-------------|
+| `order_price` | 6,140.70 | Dari master |
+| `order_qty_pcs` | 6 | Dari CSV |
+| Total sebelum diskon | 36,844.20 | 6,140.70 × 6 |
+| `discount_percent` | 0% | Dari CSV atau default |
+| `discount_val` | 0 | 36,844.20 × 0% |
+| Price after discount | 36,844.20 | 36,844.20 - 0 |
+| `ppn_value` | 11% | Hardcoded |
+| `ppn_val` | 4,052.86 | 36,844.20 × 11% |
+| `order_total_value_after_disc_ppn` | **40,897.06** | 36,844.20 + 4,052.86 |
+
+### Master SKU dengan Multiple Business Unit
+
+**Penting:** Beberapa SKU memiliki harga **berbeda** per business unit!
+
+```
+Contoh SKU 150119:
+- Heinz:         Rp 20,004/pcs
+- Heinz Project: Rp 23,468/pcs  
+- Trading:       Rp 26,658/pcs
+- Selisih: Rp 6,654 (33%)!
+```
+
+Tabel referensi: `tgu_ms_product_Business`
+- Kolom SKU: `SKU_Business`
+- Kolom Unit: `Business`
+- Kolom Harga: `SKU_Hargajual_pcs`, `SKU_Hargabeli_pcs`
 
 ---
 
@@ -246,6 +307,7 @@ queue-worker:
 -   `app/Models/SqlServer/OrdertakeSalesH.php`
 -   `app/Models/SqlServer/OrdertakeSalesD.php`
 -   `app/Models/SqlServer/OrdertakeProdD.php`
+-   `app/Models/SqlServer/ProductPrice.php`
 -   `app/Filament/Imports/SoHeadImporter.php`
 
 ---
@@ -303,19 +365,17 @@ INNER JOIN TGU_tr_invoice_out_h o
 
 Untuk retailer dengan tipe **Credit** (bukan Cash), sistem melakukan validasi Credit Limit sebelum order bisa diproses.
 
-**Status Implementasi:** ✅ **FULLY IMPLEMENTED** (23 Jan 2026)
+**Status Implementasi:** ✅ **FULLY IMPLEMENTED & UPDATED** (02 Feb 2026)
 
 ### Sumber Data
 
 #### 1. Credit Limit
 ```
-Table: retailer_company_principal
-Column: credit_limit (varchar → perlu CAST ke DECIMAL)
-Join: retailer_code_com = tgu_ms_retailer.code
-Filter: active = 'TRUE'
+Table: tgu_ms_retailer
+Column: credit_limit (money)
+Filter: Retailer aktif
 
-Note: Sebelumnya direncanakan dari tgu_ms_retailer.credit_limit,
-      tetapi data valid ada di retailer_company_principal (98.3% coverage)
+Fallback: retailer_company_principal.credit_limit (jika tidak ada di retailer)
 ```
 
 #### 2. Store Type (Tipe Toko)
@@ -326,15 +386,25 @@ Values: 'Cash' / 'Credit'
 Purpose: Menentukan apakah perlu credit check
 ```
 
-#### 3. Outstanding (Piutang Belum Lunas)
+#### 3. Outstanding (Piutang Belum Lunas) - **UPDATED 02 Feb 2026**
 ```
 Table: tgu_tr_invoice_d
-Formula: SUM(inv_value - ISNULL(inv_valuepay, 0)) WHERE inv_statuspay = '01'
+Join: TGU_tr_invoice_d_driver (untuk cek status lunas)
+Filter: Exclude invoices yang sudah marked "lunas" di Driver table
 
-Status codes:
-- '01' = Belum Lunas (Unpaid) → Included in Outstanding
-- '02' = Lunas (Paid) → Not included
+Formula:
+SELECT SUM(inv_value - ISNULL(inv_valuepay, 0))
+FROM tgu_tr_invoice_d i
+WHERE i.inv_retailer_code = @retailer_code
+  AND i.inv_statuspay = '01' -- Belum lunas
+  AND NOT EXISTS (
+      SELECT 1 FROM TGU_tr_invoice_d_driver d 
+      WHERE d.inv_code = i.inv_code 
+      AND LOWER(d.inv_remarks) LIKE '%lunas%'
+  )
 ```
+
+**Penting:** Invoice yang sudah di-mark "lunas" di tabel Driver **tidak dihitung** dalam AR Outstanding, meskipun status di `tgu_tr_invoice_d.inv_statuspay` masih '01'.
 
 ### Credit Check Logic
 
@@ -611,16 +681,28 @@ Column: sales_attribute (varchar 500)
 | `is_sku_valid` | SKU exists & has price | `TGU_ms_product_price` |
 | `is_special_retailer` | Special retailer flag | `tgu_ms_retailer.special_retail` |
 
-### Validation Rules
+### Validation Rules (Updated 02 Feb 2026)
 
 | Condition | Action | Status |
 |-----------|--------|--------|
 | `is_special_retailer = true` | Skip all validation, record only | ✅ Implemented |
 | `is_retailer_valid = false` | Block sync | ✅ Implemented |
 | `is_sku_valid = false` | Block sync | ✅ Implemented |
-| Stock < Order Qty | Warning (configurable) | ⏳ Planned |
-| Credit Over Limit (Credit store) | Block sync with detailed breakdown | ✅ Implemented |
+| Stock < Order Qty | Block sync with error message | ✅ Implemented |
+| Stock = 0 | Block sync "Stok kosong" | ✅ Implemented |
+| Business Unit not set | Block sync | ✅ Implemented |
+| SO Number duplicate (already in RCM) | Block sync | ✅ Implemented |
+| **Total SO < Rp 55.000** | Block sync (per-SO total, bukan per-detail) | ✅ **Fixed** |
+| Order amount = 0 (with qty > 0) | Block sync | ✅ Implemented |
+| Credit Over Limit (Credit store) | Block sync with detailed breakdown | ✅ **Fixed** (exclude lunas) |
 | Blacklist / Bad Debtor | Block sync | ⏳ Planned |
+
+### Atomic Validation
+
+**Penting:** Validasi dilakukan secara **atomic**:
+1. Validasi SEMUA SO terlebih dahulu
+2. Jika ada 1 SO yang error → SEMUA SO tidak dikirim
+3. Hanya kirim ke SQL Server jika SEMUA validasi lulus
 
 ---
 
@@ -634,9 +716,32 @@ Column: sales_attribute (varchar 500)
 
 ---
 
+## SQL Server Tables Used
+
+### Transaction Tables (Write)
+
+| Table | Description | Key Columns |
+|-------|-------------|-------------|
+| `TGU_tr_ordertake_sales_h` | HEAD - 1 per SO | `order_code_h`, `so_number`, `import_batch` |
+| `TGU_tr_ordertake_sales_d` | DETAIL - 1 per retailer+BU | `order_code_d`, `order_outlet_code`, `order_business_unit` |
+| `TGU_tr_ordertake_prod_d` | PRODUCT - 1 per SKU | `order_prod_code`, `order_qty_pcs`, `order_price` |
+
+### Master Tables (Read)
+
+| Table | Description | Key Columns |
+|-------|-------------|-------------|
+| `tgu_ms_retailer` | Master Retailer | `code`, `credit_limit`, `latitude`, `longitude` |
+| `tgu_ms_product_price` | Master Harga | `SKU_code`, `Branch`, `Price_pcs`, `Price_ctn` |
+| `tgu_ms_product_Business` | Master SKU per Business | `SKU_Business`, `Business`, `SKU_Hargajual_pcs` |
+| `tgu_tr_invoice_d` | Invoice untuk AR calculation | `inv_retailer_code`, `inv_value`, `inv_statuspay` |
+| `TGU_tr_invoice_d_driver` | Driver remarks (check lunas) | `inv_code`, `inv_remarks` |
+
+---
+
 ## Related Documentation
 
 - [so_sync_schema.dbml](so_sync_schema.dbml) - Database schema diagram
 - [so_sync_flow.md](so_sync_flow.md) - Detailed sync flow
 - [so_sync_logic.md](so_sync_logic.md) - Business logic details
+- [SKU_HISTORY_DOCUMENTATION.md](SKU_HISTORY_DOCUMENTATION.md) - SKU History feature
 

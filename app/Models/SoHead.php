@@ -75,18 +75,24 @@ class SoHead extends Model
         'is_sku_valid',
         'is_special_retailer',
         'available_stock',
-        'stock_heinz',
-        'stock_heinz_project',
-        'stock_multi',
-        'stock_trading',
-        'stock_dai',
-        'stock_japfa',
-        'stock_unilever',
-        'stock_gain_yum',
-        'stock_bukamart',
-        'stock_mitra_bukalapak',
-        'stock_by_unit_bisnis',
-        'preferred_unit_bisnis',
+        // =====================================================
+        // KOLOM STOCK PER UNIT BISNIS (DISABLED - tidak digunakan)
+        // Sekarang hanya pakai available_stock dari temp_stock_sku
+        // Uncomment jika butuh tracking stock per unit bisnis
+        // =====================================================
+        // 'stock_heinz',
+        // 'stock_heinz_project',
+        // 'stock_multi',
+        // 'stock_trading',
+        // 'stock_dai',
+        // 'stock_japfa',
+        // 'stock_unilever',
+        // 'stock_gain_yum',
+        // 'stock_bukamart',
+        // 'stock_mitra_bukalapak',
+        // 'stock_by_unit_bisnis',
+        // 'preferred_unit_bisnis',
+        // =====================================================
         'rec_areacode',
         'rec_comcode',
         // Approval columns
@@ -125,6 +131,7 @@ class SoHead extends Model
 
     /**
      * Unit Bisnis yang aktif untuk tracking stock
+     * (Masih digunakan untuk referensi, tapi kolom individual di-disable)
      */
     public const UNIT_BISNIS_LIST = [
         'HEINZ' => 'Heinz',
@@ -139,9 +146,11 @@ class SoHead extends Model
         'MITRA BUKALAPAK' => 'Mitra Bukalapak',
     ];
 
-    /**
-     * Mapping unit bisnis ke kolom stock
-     */
+    // =====================================================
+    // DISABLED: Stock per Unit Bisnis tidak lagi digunakan
+    // Sekarang hanya pakai available_stock dari temp_stock_sku
+    // =====================================================
+    /*
     public const UNIT_BISNIS_COLUMN_MAP = [
         'HEINZ' => 'stock_heinz',
         'HEINZ PROJECT' => 'stock_heinz_project',
@@ -155,9 +164,6 @@ class SoHead extends Model
         'MITRA BUKALAPAK' => 'stock_mitra_bukalapak',
     ];
 
-    /**
-     * Get stock for a specific unit bisnis
-     */
     public function getStockForUnitBisnis(string $unitBisnis): ?int
     {
         $key = strtoupper($unitBisnis);
@@ -167,14 +173,10 @@ class SoHead extends Model
             return $this->{$column};
         }
         
-        // Fallback to JSON column
         $stockData = $this->stock_by_unit_bisnis ?? [];
         return $stockData[$key] ?? null;
     }
 
-    /**
-     * Get the best available unit bisnis based on stock
-     */
     public function getBestUnitBisnis(): ?string
     {
         $priority = ['HEINZ PROJECT', 'HEINZ', 'MULTI', 'TRADING', 'DAI', 'JAPFA', 'UNILEVER', 'GAIN YUM', 'BUKAMART', 'MITRA BUKALAPAK'];
@@ -188,6 +190,8 @@ class SoHead extends Model
         
         return null;
     }
+    */
+    // =====================================================
 
     /**
      * Relationship to User

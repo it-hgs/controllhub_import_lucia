@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
 use Filament\Notifications\Notification;
+use Illuminate\Support\Facades\Log;
 
 class ExportSkuHistoryDetailJob implements ShouldQueue
 {
@@ -183,7 +184,7 @@ class ExportSkuHistoryDetailJob implements ShouldQueue
             $this->updateProgress(0, 'Error: ' . $e->getMessage(), 'failed');
             
             // Log error
-            \Log::error('Export SKU History Failed: ' . $e->getMessage(), [
+            Log::error('Export SKU History Failed: ' . $e->getMessage(), [
                 'user_id' => $this->userId,
                 'filename' => $this->filename,
                 'trace' => $e->getTraceAsString()

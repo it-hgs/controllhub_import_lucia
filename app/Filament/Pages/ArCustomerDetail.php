@@ -16,7 +16,7 @@ class ArCustomerDetail extends Page
     
     protected Width|string|null $maxContentWidth = Width::Full;
 
-    public string $record;
+    public ?string $record = null;
 
     public function mount(string $record): void
     {
@@ -30,7 +30,7 @@ class ArCustomerDetail extends Page
 
     public function getTitle(): string
     {
-        return "AR Detail: {$this->record}";
+        return $this->record ? "AR Detail: {$this->record}" : 'AR Customer Detail';
     }
 
     #[Computed]

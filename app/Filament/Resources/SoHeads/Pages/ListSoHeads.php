@@ -6,6 +6,7 @@ use App\Filament\Imports\SoHeadImporter;
 use App\Filament\Resources\SoHeads\SoHeadResource;
 use App\Filament\Resources\SoHeads\Widgets\SoHeadImportProgressWidget;
 use App\Models\SoHead;
+use App\Models\SqlServer\OrdertakeSalesH;
 use Filament\Actions\CreateAction;
 use Filament\Actions\ImportAction;
 use Filament\Resources\Pages\ListRecords;
@@ -15,6 +16,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 
 class ListSoHeads extends ListRecords
 {
@@ -72,7 +74,26 @@ class ListSoHeads extends ListRecords
                     ->toArray();
                     
             } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::error('getRetailersWithGantungan failed: ' . $e->getMessage());
+                Log::error('getRetailersWithGantungan failed: ' . $e->getMessage());
+                return [];
+            }
+        });
+    }
+    
+    /**
+     * Get SO numbers that already exist in RCM (duplicate check)
+     * @return array
+     */
+    protected function getExistingSoNumbersInRcm(): array
+    {
+        return Cache::remember('so_numbers_in_rcm_v1', 300, function () {
+            try {
+                return OrdertakeSalesH::where('rec_status', '1')
+                    ->pluck('so_number')
+                    ->filter()
+                    ->toArray();
+            } catch (\Throwable $e) {
+                Log::error('getExistingSoNumbersInRcm failed: ' . $e->getMessage());
                 return [];
             }
         });
@@ -97,13 +118,15 @@ class ListSoHeads extends ListRecords
     }
 
     /**
-     * Count SO records that are "clean" (bersih)
-     * Clean = no gantungan + retailer valid + business name valid + SKU valid
+     * Count SO records that are "clean" (bersih) - siap kirim
+     * Clean = no gantungan + retailer valid + business name valid + SKU valid 
+     *       + not duplicate in RCM + total >= 55.000
      */
     protected function countCleanSo(): int
     {
         $userId = Auth::id();
         $retailersWithGantungan = $this->getRetailersWithGantungan();
+        $existingSoNumbers = $this->getExistingSoNumbersInRcm();
         
         $query = SoHead::where('user_id', $userId)
             ->where(fn ($q) => $q->whereNull('upload_status')->orWhere('upload_status', '!=', 'sent'))
@@ -119,13 +142,78 @@ class ListSoHeads extends ListRecords
             $query->whereNotIn('retailer_code', $retailersWithGantungan);
         }
         
-        return $query->count();
+        // Must NOT be duplicate in RCM
+        if (!empty($existingSoNumbers)) {
+            $query->whereNotIn('so_number', $existingSoNumbers);
+        }
+        
+        // Get unique SO numbers and check minimum order (Rp 55.000 per SO)
+        $cleanSoNumbers = $query->select('so_number')
+            ->distinct()
+            ->pluck('so_number')
+            ->filter(function ($soNumber) use ($userId) {
+                // Calculate total order_amt for this SO
+                $totalAmt = SoHead::where('user_id', $userId)
+                    ->where('so_number', $soNumber)
+                    ->sum('order_amt');
+                return $totalAmt >= 55000;
+            });
+        
+        // Count unique SKU rows for clean SOs
+        return SoHead::where('user_id', $userId)
+            ->where(fn ($q) => $q->whereNull('upload_status')->orWhere('upload_status', '!=', 'sent'))
+            ->whereIn('so_number', $cleanSoNumbers)
+            ->count();
+    }
+    
+    /**
+     * Count SO records that are duplicate (already in RCM)
+     */
+    protected function countDuplicateSo(): int
+    {
+        $userId = Auth::id();
+        $existingSoNumbers = $this->getExistingSoNumbersInRcm();
+        
+        if (empty($existingSoNumbers)) {
+            return 0;
+        }
+        
+        return SoHead::where('user_id', $userId)
+            ->where(fn ($q) => $q->whereNull('upload_status')->orWhere('upload_status', '!=', 'sent'))
+            ->whereIn('so_number', $existingSoNumbers)
+            ->count();
+    }
+    
+    /**
+     * Count SO records below minimum order (< Rp 55.000 per SO)
+     */
+    protected function countBelowMinimumSo(): int
+    {
+        $userId = Auth::id();
+        
+        // Get all pending SO numbers with their total amounts
+        $soTotals = SoHead::where('user_id', $userId)
+            ->where(fn ($q) => $q->whereNull('upload_status')->orWhere('upload_status', '!=', 'sent'))
+            ->select('so_number', DB::raw('SUM(order_amt) as total_amt'))
+            ->groupBy('so_number')
+            ->having('total_amt', '<', 55000)
+            ->pluck('so_number');
+        
+        if ($soTotals->isEmpty()) {
+            return 0;
+        }
+        
+        return SoHead::where('user_id', $userId)
+            ->where(fn ($q) => $q->whereNull('upload_status')->orWhere('upload_status', '!=', 'sent'))
+            ->whereIn('so_number', $soTotals)
+            ->count();
     }
 
     public function getTabs(): array
     {
         $userId = Auth::id();
         $retailersWithGantungan = $this->getRetailersWithGantungan();
+        $existingSoNumbers = $this->getExistingSoNumbersInRcm();
         
         return [
             'all' => Tab::make('Semua')
@@ -134,14 +222,35 @@ class ListSoHeads extends ListRecords
                     ->count())
                 ->badgeColor('gray'),
             
-            'bersih' => Tab::make('Bersih')
-                ->modifyQueryUsing(function (Builder $query) use ($retailersWithGantungan) {
+            'bersih' => Tab::make('Bersih (Siap Kirim)')
+                ->modifyQueryUsing(function (Builder $query) use ($retailersWithGantungan, $existingSoNumbers, $userId) {
+                    // Valid flags
                     $query->where('is_retailer_valid', true)
                           ->where('is_business_name_valid', true)
                           ->where('is_sku_valid', true);
                     
+                    // Not gantungan
                     if (!empty($retailersWithGantungan)) {
                         $query->whereNotIn('retailer_code', $retailersWithGantungan);
+                    }
+                    
+                    // Not duplicate
+                    if (!empty($existingSoNumbers)) {
+                        $query->whereNotIn('so_number', $existingSoNumbers);
+                    }
+                    
+                    // Must meet minimum order (Rp 55.000 per SO)
+                    // Subquery to get SO numbers with total >= 55.000
+                    $validSoNumbers = SoHead::where('user_id', $userId)
+                        ->select('so_number')
+                        ->groupBy('so_number')
+                        ->havingRaw('SUM(order_amt) >= 55000')
+                        ->pluck('so_number');
+                    
+                    if ($validSoNumbers->isNotEmpty()) {
+                        $query->whereIn('so_number', $validSoNumbers);
+                    } else {
+                        $query->whereRaw('1 = 0'); // No valid SOs
                     }
                 })
                 ->badge($this->countCleanSo())
@@ -153,6 +262,31 @@ class ListSoHeads extends ListRecords
                 ->badge($this->countSoWithGantungan())
                 ->badgeColor('danger')
                 ->icon('heroicon-o-exclamation-triangle'),
+            
+            'duplicate' => Tab::make('Duplicate (Sudah di RCM)')
+                ->modifyQueryUsing(fn (Builder $query) => $query->whereIn('so_number', $existingSoNumbers ?: ['']))
+                ->badge($this->countDuplicateSo())
+                ->badgeColor('warning')
+                ->icon('heroicon-o-document-duplicate'),
+            
+            'below_minimum' => Tab::make('< Rp 55rb')
+                ->modifyQueryUsing(function (Builder $query) use ($userId) {
+                    // Get SO numbers with total < 55.000
+                    $belowMinSoNumbers = SoHead::where('user_id', $userId)
+                        ->select('so_number')
+                        ->groupBy('so_number')
+                        ->havingRaw('SUM(order_amt) < 55000')
+                        ->pluck('so_number');
+                    
+                    if ($belowMinSoNumbers->isNotEmpty()) {
+                        $query->whereIn('so_number', $belowMinSoNumbers);
+                    } else {
+                        $query->whereRaw('1 = 0');
+                    }
+                })
+                ->badge($this->countBelowMinimumSo())
+                ->badgeColor('warning')
+                ->icon('heroicon-o-currency-dollar'),
                 
             'special' => Tab::make('Special')
                 ->modifyQueryUsing(fn (Builder $query) => $query->where('is_special_retailer', true))
@@ -160,18 +294,7 @@ class ListSoHeads extends ListRecords
                     ->where('is_special_retailer', true)
                     ->where(fn ($q) => $q->whereNull('upload_status')->orWhere('upload_status', '!=', 'sent'))
                     ->count())
-                ->badgeColor('success'),
-                
-            'regular' => Tab::make('Regular')
-                ->modifyQueryUsing(fn (Builder $query) => $query->where(function ($q) {
-                    $q->where('is_special_retailer', false)
-                      ->orWhereNull('is_special_retailer');
-                }))
-                ->badge(SoHead::where('user_id', $userId)
-                    ->where(fn ($q) => $q->where('is_special_retailer', false)->orWhereNull('is_special_retailer'))
-                    ->where(fn ($q) => $q->whereNull('upload_status')->orWhere('upload_status', '!=', 'sent'))
-                    ->count())
-                ->badgeColor('gray'),
+                ->badgeColor('info'),
                 
             'invalid' => Tab::make('Invalid')
                 ->modifyQueryUsing(fn (Builder $query) => $query->where(function ($q) {
@@ -187,7 +310,8 @@ class ListSoHeads extends ListRecords
                           ->orWhere('is_sku_valid', false);
                     })
                     ->count())
-                ->badgeColor('danger'),
+                ->badgeColor('danger')
+                ->icon('heroicon-o-x-circle'),
         ];
     }
 }

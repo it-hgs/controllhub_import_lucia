@@ -26,19 +26,19 @@ class SoHeadImporter extends Importer
 
     /**
      * Queue connection untuk import jobs
+     * Menggunakan 'database' connection
      */
     public function getJobConnection(): ?string
     {
         return 'database';
     }
 
-    /**
-     * Queue name untuk import jobs - dipisah dari queue default
-     */
-    public function getJobQueue(): ?string
-    {
-        return 'imports';
-    }
+    // Queue name dihapus agar pakai 'default' queue
+    // Sekarang cukup jalankan: php artisan queue:work
+    // public function getJobQueue(): ?string
+    // {
+    //     return 'imports';
+    // }
 
     /**
      * Additional form fields for import modal

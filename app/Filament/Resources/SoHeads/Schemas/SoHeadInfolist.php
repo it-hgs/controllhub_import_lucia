@@ -155,16 +155,21 @@ class SoHeadInfolist
                 // SECTION: KETERSEDIAAN STOK
                 // =====================================================
                 Section::make('📊 Ketersediaan Stok')
-                    ->description('Stok per unit bisnis dari RCM')
+                    ->description('Stok dari temp_stock_sku (RCM)')
                     ->icon('heroicon-o-chart-bar')
                     ->collapsible()
-                    ->columns(4)
+                    ->columns(3)
                     ->schema([
+                        TextEntry::make('principal_stock_keeping_unit')
+                            ->label('SKU')
+                            ->weight(FontWeight::Bold)
+                            ->copyable()
+                            ->icon('heroicon-o-cube'),
+                        
                         TextEntry::make('available_stock')
-                            ->label('🎯 TOTAL STOK TERSEDIA')
+                            ->label('🎯 Stok Tersedia')
                             ->numeric()
                             ->weight(FontWeight::Bold)
-                            
                             ->badge()
                             ->color(function ($state, $record) {
                                 if ($state === null) return 'gray';
@@ -172,97 +177,65 @@ class SoHeadInfolist
                                 if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
                                 return 'success';
                             })
-                            ->columnSpan(2),
+                            ->suffix(function ($state, $record) {
+                                if ($state === null) return ' (Belum divalidasi)';
+                                if ($state <= 0) return ' (Habis)';
+                                if ($record->order_quantity && $state < $record->order_quantity) {
+                                    return ' (Kurang dari order)';
+                                }
+                                return ' (Mencukupi)';
+                            }),
                         
-                        TextEntry::make('preferred_unit_bisnis')
-                            ->label('Unit Bisnis Terpilih')
+                        TextEntry::make('order_quantity')
+                            ->label('Qty Order')
+                            ->numeric()
                             ->badge()
-                            ->color(fn(?string $state): string => match ($state) {
-                                'Heinz Project' => 'success',
-                                'Heinz' => 'warning',
-                                'Multi' => 'info',
-                                'Trading' => 'gray',
-                                'DAI' => 'primary',
-                                'Japfa' => 'danger',
-                                'Unilever' => 'success',
-                                'Gain Yum' => 'warning',
-                                'BukaMart' => 'info',
-                                'Mitra Bukalapak' => 'primary',
-                                default => 'gray',
+                            ->color('info'),
+                        
+                        TextEntry::make('stock_status')
+                            ->label('Status Stok')
+                            ->badge()
+                            ->getStateUsing(function ($record) {
+                                $stock = $record->available_stock;
+                                $qty = $record->order_quantity ?? 0;
+                                
+                                if ($stock === null) return 'Belum Validasi';
+                                if ($stock <= 0) return 'Tidak Tersedia';
+                                if ($qty > 0 && $stock < $qty) return 'Stok Kurang';
+                                return 'Stok Cukup';
                             })
-                            ->placeholder('-')
-                            ->columnSpan(2),
+                            ->color(function ($record) {
+                                $stock = $record->available_stock;
+                                $qty = $record->order_quantity ?? 0;
+                                
+                                if ($stock === null) return 'gray';
+                                if ($stock <= 0) return 'danger';
+                                if ($qty > 0 && $stock < $qty) return 'warning';
+                                return 'success';
+                            })
+                            ->icon(function ($record) {
+                                $stock = $record->available_stock;
+                                $qty = $record->order_quantity ?? 0;
+                                
+                                if ($stock === null) return 'heroicon-o-question-mark-circle';
+                                if ($stock <= 0) return 'heroicon-o-x-circle';
+                                if ($qty > 0 && $stock < $qty) return 'heroicon-o-exclamation-triangle';
+                                return 'heroicon-o-check-circle';
+                            }),
                         
-                        // Stock per Unit Bisnis
-                        TextEntry::make('stock_heinz')
-                            ->label('Heinz')
-                            ->numeric()
+                        TextEntry::make('rec_areacode')
+                            ->label('Area Stok')
                             ->badge()
-                            ->color(fn($state) => $state > 0 ? 'warning' : 'gray')
-                            ->placeholder('0'),
+                            ->color('info')
+                            ->placeholder('-'),
                         
-                        TextEntry::make('stock_heinz_project')
-                            ->label('Heinz Project')
-                            ->numeric()
-                            ->badge()
-                            ->color(fn($state) => $state > 0 ? 'success' : 'gray')
-                            ->placeholder('0'),
-                        
-                        TextEntry::make('stock_multi')
-                            ->label('Multi')
-                            ->numeric()
-                            ->badge()
-                            ->color(fn($state) => $state > 0 ? 'info' : 'gray')
-                            ->placeholder('0'),
-                        
-                        TextEntry::make('stock_trading')
-                            ->label('Trading')
-                            ->numeric()
-                            ->badge()
-                            ->color(fn($state) => $state > 0 ? 'gray' : 'gray')
-                            ->placeholder('0'),
-                        
-                        TextEntry::make('stock_dai')
-                            ->label('DAI')
-                            ->numeric()
-                            ->badge()
-                            ->color(fn($state) => $state > 0 ? 'primary' : 'gray')
-                            ->placeholder('0'),
-                        
-                        TextEntry::make('stock_japfa')
-                            ->label('Japfa')
-                            ->numeric()
-                            ->badge()
-                            ->color(fn($state) => $state > 0 ? 'danger' : 'gray')
-                            ->placeholder('0'),
-                        
-                        TextEntry::make('stock_unilever')
-                            ->label('Unilever')
-                            ->numeric()
-                            ->badge()
-                            ->color(fn($state) => $state > 0 ? 'success' : 'gray')
-                            ->placeholder('0'),
-                        
-                        TextEntry::make('stock_gain_yum')
-                            ->label('Gain Yum')
-                            ->numeric()
-                            ->badge()
-                            ->color(fn($state) => $state > 0 ? 'warning' : 'gray')
-                            ->placeholder('0'),
-                        
-                        TextEntry::make('stock_bukamart')
-                            ->label('BukaMart')
-                            ->numeric()
-                            ->badge()
-                            ->color(fn($state) => $state > 0 ? 'info' : 'gray')
-                            ->placeholder('0'),
-                        
-                        TextEntry::make('stock_mitra_bukalapak')
-                            ->label('Mitra Bukalapak')
-                            ->numeric()
-                            ->badge()
-                            ->color(fn($state) => $state > 0 ? 'primary' : 'gray')
-                            ->placeholder('0'),
+                        IconEntry::make('is_sku_valid')
+                            ->label('SKU Valid')
+                            ->boolean()
+                            ->trueIcon('heroicon-o-check-circle')
+                            ->falseIcon('heroicon-o-x-circle')
+                            ->trueColor('success')
+                            ->falseColor('danger'),
                     ]),
 
                 // =====================================================
