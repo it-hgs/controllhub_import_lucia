@@ -18,6 +18,9 @@
 | 2026-02-02 | **Simplified:** Queue configuration - sekarang pakai default queue, cukup `php artisan queue:work` |
 | 2026-02-02 | **Added:** Duplicate SO validation di SoHeadsTable.php (block SO yang sudah ada di RCM) |
 | 2026-02-02 | **Updated:** ListSoHeads.php tabs - tambah tab "Duplicate (Sudah di RCM)" dan "< Rp 55rb" |
+| 2026-02-04 | **MAJOR:** Dual-Path Sending - SO dikirim ke Ordertake + Invoice secara bersamaan |
+| 2026-02-04 | **Added:** Database notifications - semua notifikasi SO tersimpan di tabel `notifications` |
+| 2026-02-04 | **Added:** Stock validation - validasi stock sebelum send dengan visual warning di table grouping |
 
 ## Ringkasan
 
@@ -31,17 +34,54 @@ Sync data Sales Order dari CSV lokal ke 3 tabel RCM SQL Server (import_lucia):
 
 ## Business Flow Overview
 
-### Flow 1: Taking Order → Approval → Invoice
+### Flow 1: Dual-Path Sending (Default - Ordertake + Invoice)
 ```
-CSV Import → DOME (Staging) → Taking Order (RCM) → Approval → Invoice
+CSV Import → DOME (Staging) → Validation
                                     ↓
-                           Credit Check validation
+                    ┌───────────────┴───────────────┐
+                    ↓                               ↓
+            Taking Order (RCM)              Invoice (RCM)
+         TGU_tr_ordertake_sales_h      TGU_tr_invoice_sales_h
+         TGU_tr_ordertake_sales_d      TGU_tr_invoice_sales_d
+         TGU_tr_ordertake_prod_d       TGU_tr_invoice_prod_d
+                    ↓                               ↓
+           Approval Process                 Direct Invoice
 ```
 
-### Flow 2: Direct Invoice Import (Bypass Taking Order)
+**Key Points:**
+- ✅ **Dual-Path:** SO dikirim ke 2 jalur secara bersamaan (Ordertake + Invoice)
+- ✅ **Services Used:** `SoSyncService` (Ordertake) + `SoInvoiceService` (Invoice)
+- ✅ **Result Tracking:** Success/Partial/Failure dengan notifikasi detail
+- ✅ **Bulk Action:** Batch processing untuk multiple SO dengan deduplikasi SO number
+
+### Flow 2: Validation Chain
 ```
-CSV Import → DOME (Staging) → Direct Invoice (RCM)
+Import → Retailer Valid? → SKU Valid? → Stock Available? → Gantungan? → Credit Limit? → Duplicate? → Send
+           ❌ Block         ❌ Block       🚫 Block         ❌ Block      ⚠️ Warning      ❌ Block
 ```
+
+**Validation Levels:**
+- 🔴 **BLOCKING:** Retailer tidak valid, SKU tidak valid, Stock habis, Gantungan, Duplicate SO
+- 🟡 **WARNING:** Credit limit terlampaui (tetap dikirim, butuh approval)
+- 🟢 **INFO:** Minimum order < 55k (warning saja)
+
+### Notification System
+```
+Action → Database Notification (notifications table) → Filament Bell Icon
+                    ↓
+         • Validation errors
+         • Send success/failure  
+         • Stock warnings
+         • Credit warnings
+         • Bulk operation results
+```
+
+**Features:**
+- ✅ **Database Storage:** Semua notifikasi tersimpan di `notifications` table
+- ✅ **Real-time:** Polling setiap 5 detik untuk notifikasi baru
+- ✅ **History:** Dapat dilihat history notifikasi di icon bell
+- ✅ **Mark as Read:** Support mark as read/unread
+- ✅ **Persistent:** Error notifications persistent, success auto-dismiss
 
 ---
 
@@ -681,21 +721,47 @@ Column: sales_attribute (varchar 500)
 | `is_sku_valid` | SKU exists & has price | `TGU_ms_product_price` |
 | `is_special_retailer` | Special retailer flag | `tgu_ms_retailer.special_retail` |
 
-### Validation Rules (Updated 02 Feb 2026)
+### Validation Rules (Updated 04 Feb 2026)
 
 | Condition | Action | Status |
 |-----------|--------|--------|
 | `is_special_retailer = true` | Skip all validation, record only | ✅ Implemented |
 | `is_retailer_valid = false` | Block sync | ✅ Implemented |
 | `is_sku_valid = false` | Block sync | ✅ Implemented |
-| Stock < Order Qty | Block sync with error message | ✅ Implemented |
-| Stock = 0 | Block sync "Stok kosong" | ✅ Implemented |
+| Stock < Order Qty | 🚫 Block sync with error message | ✅ Implemented |
+| Stock = 0 | 🚫 Block sync "Stok kosong" | ✅ Implemented |
 | Business Unit not set | Block sync | ✅ Implemented |
-| SO Number duplicate (already in RCM) | Block sync | ✅ Implemented |
-| **Total SO < Rp 55.000** | Block sync (per-SO total, bukan per-detail) | ✅ **Fixed** |
-| Order amount = 0 (with qty > 0) | Block sync | ✅ Implemented |
-| Credit Over Limit (Credit store) | Block sync with detailed breakdown | ✅ **Fixed** (exclude lunas) |
+| SO Number duplicate (already in RCM) | ❌ Block sync | ✅ Implemented |
+| **Total SO < Rp 55.000** | ❌ Block sync (per-SO total, bukan per-detail) | ✅ **Fixed** |
+| Order amount = 0 (with qty > 0) | ⚠️ Block sync | ✅ Implemented |
+| Outstanding > 0 (Gantungan) | ❌ Block sync with total outstanding | ✅ Implemented |
+| Credit Over Limit (Credit store) | ⚠️ Warning (tetap kirim, butuh approval) | ✅ **Updated** (exclude lunas) |
 | Blacklist / Bad Debtor | Block sync | ⏳ Planned |
+
+**Validation Icons:**
+- ❌ = BLOCKING - Cannot send
+- ⚠️ = WARNING - Can send but requires approval
+- 🚫 = STOCK ERROR - Insufficient stock
+- ✅ = PASSED
+
+### Visual Stock Warnings in Table Grouping
+
+SO dengan masalah stock ditampilkan dengan visual indicator di grouping:
+
+```
+🚫 SO-0062 (3 retailer) - STOCK TIDAK CUKUP
+   • SKU-001: butuh 10, tersedia 5
+   • SKU-002: butuh 20, tersedia 0
+
+⚠️ SO-0063 (2 retailer) - SKU NILAI 0
+   • SKU-003: Nilai order = 0
+```
+
+**Display Priority:**
+1. 🚫 Stock Issues (highest priority)
+2. 💳 Credit Limit Warning
+3. ⚠️ Other Warnings
+4. ✅ Normal Status
 
 ### Atomic Validation
 
@@ -740,8 +806,98 @@ Column: sales_attribute (varchar 500)
 
 ## Related Documentation
 
+- [INVOICE_MANAGEMENT_DOCUMENTATION.md](INVOICE_MANAGEMENT_DOCUMENTATION.md) - Invoice Management & Dual-Path
 - [so_sync_schema.dbml](so_sync_schema.dbml) - Database schema diagram
 - [so_sync_flow.md](so_sync_flow.md) - Detailed sync flow
 - [so_sync_logic.md](so_sync_logic.md) - Business logic details
+- [ar-gantungan-feature.md](ar-gantungan-feature.md) - Gantungan & Credit Limit validation
 - [SKU_HISTORY_DOCUMENTATION.md](SKU_HISTORY_DOCUMENTATION.md) - SKU History feature
 
+---
+
+## Implementation Summary (04 Feb 2026)
+
+### ✅ Completed Features
+
+**1. Dual-Path Sending**
+- ✅ SO dikirim ke Ordertake (3 tabel) + Invoice (3 tabel) secara bersamaan
+- ✅ Services: `SoSyncService` + `SoInvoiceService`
+- ✅ Result tracking: Success/Partial/Complete Failure
+- ✅ Bulk processing dengan deduplikasi SO number
+
+**2. Stock Validation**
+- ✅ Check stock availability dari `temp_stock_sku` sebelum send
+- ✅ Visual warnings di table grouping (🚫 = insufficient, ⚠️ = zero value)
+- ✅ Block send jika stock tidak cukup atau SKU nilai 0
+- ✅ Priority display: Stock > Credit > Status
+
+**3. Database Notifications**
+- ✅ Semua notifikasi SO tersimpan di `notifications` table
+- ✅ Support: success, error, warning, info types
+- ✅ Persistent notifications untuk errors
+- ✅ Real-time polling setiap 5 detik
+- ✅ Mark as read/unread functionality
+- ✅ History visible di Filament bell icon
+
+**4. Validation Chain**
+- ✅ Retailer validation (block if invalid)
+- ✅ SKU validation (block if not found)
+- ✅ Stock validation (block if insufficient/zero)
+- ✅ Gantungan check (block if outstanding > 0)
+- ✅ Credit limit check (warning only, tetap kirim)
+- ✅ Duplicate SO check (block if already in RCM)
+- ✅ Minimum order Rp 55k (warning only)
+
+**5. UI Enhancements**
+- ✅ Default filter: hide Rejected SKUs at query level
+- ✅ Stock warnings in grouping display
+- ✅ Credit limit indicators
+- ✅ Notification bell with history
+- ✅ Persistent error messages
+
+### 📊 Services Architecture
+
+```
+SoHeadsTable.php
+    ↓
+    ├─→ SoSyncService::syncToRcm() → Ordertake Path
+    │       ├─→ TGU_tr_ordertake_sales_h
+    │       ├─→ TGU_tr_ordertake_sales_d
+    │       └─→ TGU_tr_ordertake_prod_d
+    │
+    └─→ SoInvoiceService::processSoToInvoice() → Invoice Path
+            ├─→ TGU_tr_invoice_sales_h
+            ├─→ TGU_tr_invoice_sales_d
+            └─→ TGU_tr_invoice_prod_d
+```
+
+### 🔄 Notification Flow
+
+```
+Action/Validation
+    ↓
+Notification::make()
+    ↓
+->sendToDatabase(Auth::user())  ← Store to DB
+    ↓
+->send()  ← Show toast
+    ↓
+Database: notifications table
+    ├─→ type (success/error/warning/info)
+    ├─→ title
+    ├─→ body
+    ├─→ read_at (nullable)
+    └─→ user_id
+```
+
+### 📁 Key Files
+
+| File | Purpose |
+|------|---------|
+| `app/Filament/Resources/SoHeads/Tables/SoHeadsTable.php` | Main table with validation & send actions |
+| `app/Services/SoSyncService.php` | Ordertake path service |
+| `app/Services/SoInvoiceService.php` | Invoice path service |
+| `app/Providers/Filament/AdminPanelProvider.php` | Enable database notifications |
+| `database/migrations/*_create_notifications_table.php` | Laravel notification table |
+
+---

@@ -37,6 +37,19 @@ class ClearAllCommand extends Command
         $this->newLine();
         $this->info('✔ Semua cache berhasil dibersihkan!');
         
+        // Regenerate composer autoload
+        $this->newLine();
+        $this->comment('  → Regenerating composer autoload...');
+        exec('composer dump-autoload -o 2>&1', $output, $returnCode);
+        if ($returnCode === 0) {
+            $this->line('    ✔ Done');
+        } else {
+            $this->error('    ✖ Failed: ' . implode("\n", $output));
+        }
+        
+        $this->newLine();
+        $this->info('🎉 Sistem siap digunakan!');
+        
         return Command::SUCCESS;
     }
 }

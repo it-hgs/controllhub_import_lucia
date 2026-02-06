@@ -192,6 +192,41 @@ class SoHeadInfolist
                             ->badge()
                             ->color('info'),
                         
+                        TextEntry::make('preferred_unit_bisnis')
+                            ->label('Unit Bisnis')
+                            ->badge()
+                            ->color(fn(?string $state): string => match ($state) {
+                                'Heinz Project' => 'success',
+                                'Heinz' => 'warning',
+                                'Multi' => 'info',
+                                'Trading' => 'gray',
+                                'DAI' => 'primary',
+                                'Japfa' => 'danger',
+                                'Unilever' => 'success',
+                                'Gain Yum' => 'warning',
+                                'BukaMart' => 'info',
+                                'Mitra Bukalapak' => 'primary',
+                                default => 'danger',
+                            })
+                            ->placeholder('⚠️ BELUM DISET')
+                            ->icon(fn(?string $state) => $state ? 'heroicon-o-building-office' : 'heroicon-o-exclamation-triangle'),
+                        
+                        TextEntry::make('payment_method')
+                            ->label('Payment Method')
+                            ->badge()
+                            ->formatStateUsing(fn(?string $state): string => match ($state) {
+                                '0' => 'Cash',
+                                '1' => 'Credit',
+                                default => '-',
+                            })
+                            ->color(fn(?string $state): string => match ($state) {
+                                '0' => 'success',
+                                '1' => 'warning',
+                                default => 'gray',
+                            })
+                            ->placeholder('-')
+                            ->icon('heroicon-o-banknotes'),
+                        
                         TextEntry::make('stock_status')
                             ->label('Status Stok')
                             ->badge()

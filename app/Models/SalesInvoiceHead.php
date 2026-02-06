@@ -73,6 +73,11 @@ class SalesInvoiceHead extends Model
         'is_invoice_unique',
         'user_id',
         'import_batch',
+        // Sync validation columns
+        'so_invoice_h_id',
+        'sync_validation_status',
+        'sync_validation_message',
+        'validated_at',
     ];
 
     public function user()
@@ -88,6 +93,7 @@ class SalesInvoiceHead extends Model
         'last_updated_at' => 'datetime',
 
         'uploaded_at' => 'datetime',
+        'validated_at' => 'datetime',
 
         'invoice_discount' => 'decimal:2',
         'invoice_discrepancy' => 'decimal:2',
@@ -96,12 +102,21 @@ class SalesInvoiceHead extends Model
         'is_retailer_valid' => 'boolean',
         'is_terms_valid' => 'boolean',
         'is_invoice_unique' => 'boolean',
+        'so_invoice_h_id' => 'integer',
     ];
 
     public function details()
     {
         return $this->hasMany(SalesInvoiceDetail::class, 'invoice_number', 'invoice_number')
                     ->where('user_id', $this->user_id);
+    }
+
+    /**
+     * Relasi ke SO Invoice (data yang dikirim ke vendor)
+     */
+    public function soInvoice()
+    {
+        return $this->belongsTo(\App\Models\SoInvoiceH::class, 'so_invoice_h_id');
     }
 
     protected static function booted()

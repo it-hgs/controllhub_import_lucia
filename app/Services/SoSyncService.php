@@ -42,9 +42,10 @@ class SoSyncService
             $errors[] = 'Stok kosong';
         }
         
-        // 3. Validasi Business Unit - Harus sudah diset
+        // 3. Validasi Business Unit - Auto-set ke Heinz jika masih kosong
         if (empty($soHead->preferred_unit_bisnis)) {
-            $errors[] = 'Business Unit belum diset. Gunakan tombol "Set Heinz" atau "Set Heinz Project".';
+            $soHead->update(['preferred_unit_bisnis' => 'Heinz']);
+            Log::info("Auto-set unit bisnis ke Heinz untuk SO: {$soHead->so_number}");
         }
         
         // 4. Validasi Duplicate SO Number - Cek apakah SO sudah pernah dikirim ke RCM
@@ -298,18 +299,28 @@ class SoSyncService
                     $rowsByBusinessUnit = $rows->groupBy('preferred_unit_bisnis');
                     $detailIndex = $this->getNextDetailIndex($forcedAreaCode, $orderCodeH);
                     
-                    // Get latitude and longitude from tgu_ms_retailer (once for all DETAILs)
+                    // Get latitude, longitude from tgu_ms_retailer (once for all DETAILs)
+                    // Payment method sudah di-cache di so_heads.payment_method (format: 0=Cash, 12=Credit)
                     $latitude = '0';
                     $longitude = '0';
+                    $paymentMethod = $firstRow->payment_method ?? 0; // Ambil dari so_heads, default Cash (0=Cash, 12=Credit)
+                    
                     if (!empty($retailerCode)) {
                         try {
                             $retailer = \App\Models\SqlServer\Retailer::where('code', $retailerCode)->first();
                             if ($retailer) {
                                 $latitude = $retailer->latitude ?? '0';
                                 $longitude = $retailer->longitude ?? '0';
+                                
+                                // Jika payment_method belum di-set di so_heads, ambil dari retailer
+                                if (empty($firstRow->payment_method)) {
+                                    $storeType = $retailer->store_type ?? 'Cash';
+                                    $paymentMethod = ($storeType === 'Credit') ? 12 : 0; // 0=Cash, 12=Credit (terms)
+                                }
                             }
                         } catch (\Throwable $e) {
                             // Use default values
+                            Log::warning("SO Sync - Failed to get retailer data: " . $e->getMessage());
                         }
                     }
                     
@@ -351,7 +362,7 @@ class SoSyncService
                                     'order_time' => $now,
                                     'order_sales_code' => $firstBusinessUnitRow->sr_code ?? '',
                                     'order_sales_name' => $firstBusinessUnitRow->sr_name ?? '',
-                                    'order_payment_method' => '0',
+                                    'order_payment_method' => $paymentMethod, // 0 = Cash, 12 = Credit (terms)
                                     'order_business_unit' => $businessUnitStr,
                                 ];
                                 Log::info("SO Sync - Creating DETAIL", $detailData);

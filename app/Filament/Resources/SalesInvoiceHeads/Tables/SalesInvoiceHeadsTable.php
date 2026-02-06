@@ -7,6 +7,7 @@ use App\Filament\Imports\SalesInvoiceHeadImporter;
 use App\Models\SalesInvoiceHead;
 use App\Models\SqlServer\Retailer;
 use App\Services\SalesInvoiceSyncService;
+use App\Services\InvoiceSyncValidationService;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
@@ -216,6 +217,24 @@ class SalesInvoiceHeadsTable
                     ->toggleable(isToggledHiddenByDefault: true),
 
                 TextColumn::make('site_code'),
+
+                TextColumn::make('sync_validation_status')
+                    ->label('SO Match')
+                    ->badge()
+                    ->colors([
+                        'gray'    => 'PENDING',
+                        'success' => 'MATCHED',
+                        'danger'  => 'MISMATCH',
+                        'warning' => 'NOT_FOUND',
+                    ])
+                    ->tooltip(fn ($record) => $record->sync_validation_message ?? 'Belum divalidasi')
+                    ->icon(fn ($state) => match ($state) {
+                        'MATCHED' => 'heroicon-o-check-circle',
+                        'MISMATCH' => 'heroicon-o-x-circle',
+                        'NOT_FOUND' => 'heroicon-o-question-mark-circle',
+                        default => 'heroicon-o-clock',
+                    }),
+
                 TextColumn::make('upload_status')
                     ->badge()
                     ->colors([
@@ -260,6 +279,15 @@ class SalesInvoiceHeadsTable
                         'pending' => 'Pending',
                         'sent'    => 'Sent',
                         'failed'  => 'Failed',
+                    ]),
+
+                SelectFilter::make('sync_validation_status')
+                    ->label('SO Match Status')
+                    ->options([
+                        'PENDING'   => 'Pending',
+                        'MATCHED'   => 'Matched',
+                        'MISMATCH'  => 'Mismatch',
+                        'NOT_FOUND' => 'SO Not Found',
                     ]),
 
                 SelectFilter::make('is_retailer_valid')
@@ -541,6 +569,70 @@ class SalesInvoiceHeadsTable
                                 ->danger()
                                 ->send();
                         }
+                    }),
+
+                Action::make('validateSoMatch')
+                    ->label('Validasi SO Match')
+                    ->icon('heroicon-o-link')
+                    ->color('primary')
+                    ->requiresConfirmation()
+                    ->modalHeading('Validasi Kesesuaian dengan SO Invoice?')
+                    ->modalDescription('Proses ini akan mengecek apakah data Sales Invoice sesuai dengan SO Invoice yang dikirim ke vendor. Pastikan SO Invoice sudah di-generate.')
+                    ->modalSubmitActionLabel('Ya, Validasi Sekarang')
+                    ->action(function (\Livewire\Component $livewire) {
+                        /** @var InvoiceSyncValidationService $service */
+                        $service = app(InvoiceSyncValidationService::class);
+
+                        $result = $service->validateAllPending(Auth::id());
+
+                        $matchedCount = collect($result)->where('status', 'MATCHED')->count();
+                        $mismatchCount = collect($result)->where('status', 'MISMATCH')->count();
+                        $notFoundCount = collect($result)->where('status', 'NOT_FOUND')->count();
+
+                        if ($matchedCount > 0) {
+                            Notification::make()
+                                ->title("✅ Matched ({$matchedCount})")
+                                ->body("Invoice yang sesuai dengan SO Invoice.")
+                                ->success()
+                                ->duration(6000)
+                                ->send()
+                                ->sendToDatabase(Auth::user());
+                        }
+
+                        if ($mismatchCount > 0) {
+                            $mismatchList = collect($result)
+                                ->where('status', 'MISMATCH')
+                                ->take(5)
+                                ->map(fn ($r) => "{$r['invoice_number']}: {$r['message']}")
+                                ->implode("\n");
+                            
+                            Notification::make()
+                                ->title("❌ Mismatch ({$mismatchCount})")
+                                ->body("Data tidak sesuai:\n{$mismatchList}")
+                                ->danger()
+                                ->duration(8000)
+                                ->send()
+                                ->sendToDatabase(Auth::user());
+                        }
+
+                        if ($notFoundCount > 0) {
+                            Notification::make()
+                                ->title("⚠️ SO Not Found ({$notFoundCount})")
+                                ->body("SO Invoice tidak ditemukan untuk beberapa Sales Invoice.")
+                                ->warning()
+                                ->duration(6000)
+                                ->send()
+                                ->sendToDatabase(Auth::user());
+                        }
+
+                        if (empty($result)) {
+                            Notification::make()
+                                ->title('Tidak ada invoice pending untuk divalidasi')
+                                ->warning()
+                                ->send();
+                        }
+
+                        $livewire->dispatch('refreshStats');
                     }),
 
                 Action::make('sendAllPending')

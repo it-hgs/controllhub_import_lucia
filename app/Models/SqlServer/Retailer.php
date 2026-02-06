@@ -26,6 +26,8 @@ class Retailer extends Model
         'email',
         'fax',
         'contact_person',
+        
+        // Primary Address
         'address_line1',
         'address_line2',
         'address_line3',
@@ -35,6 +37,38 @@ class Retailer extends Model
         'district',
         'sub_district',
         'village',
+        'country',
+        
+        // Alternative Address 2
+        'retailer_address_address_line1_2',
+        'retailer_address_address_line2_2',
+        'retailer_address_address_line3_2',
+        'retailer_address_district_2',
+        'retailer_address_sub_district_2',
+        'retailer_address_village_2',
+        'retailer_address_city_2',
+        'retailer_address_postcode_2',
+        'retailer_address_state_2',
+        'retailer_address_contact_person_2',
+        
+        // Tax Information
+        'company_tax_identifier',
+        'retailer_tax_identifier',
+        'tax_registration_date',
+        'tax_name',
+        'customer_tax_name',
+        'customer_tax_address_line1',
+        'customer_tax_address_line2',
+        'customer_tax_address_line3',
+        'customer_tax_district',
+        'customer_tax_sub_district',
+        'customer_tax_postcode',
+        'customer_tax_city',
+        'customer_tax_state',
+        'customer_tax_country',
+        'customer_tax_area',
+        'customer_tax_contact_person',
+        
         'Branch',
         'special_retail',
         'status',

@@ -1,0 +1,408 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\VendorSalesOrderH;
+use App\Models\VendorSalesOrderD;
+use App\Models\SqlServer\Retailer;
+use App\Models\SqlServer\MsCabang;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Cache;
+
+/**
+ * Service untuk validasi Vendor Sales Order
+ * Mengecek: Retailer, Business Name, Stock, Gantungan (AR)
+ */
+class VendorSoValidationService
+{
+    /**
+     * Cache TTL in seconds
+     */
+    protected const CACHE_TTL = 300; // 5 minutes
+
+    /**
+     * Validate a single Vendor SO
+     */
+    public function validateSingle(VendorSalesOrderH $so): array
+    {
+        $errors = [];
+        $updates = [];
+
+        // 1. Validate Retailer
+        $retailerResult = $this->validateRetailer($so);
+        $updates = array_merge($updates, $retailerResult['updates']);
+        if (!empty($retailerResult['errors'])) {
+            $errors = array_merge($errors, $retailerResult['errors']);
+        }
+
+        // 2. Validate Gantungan (AR) - only if retailer valid
+        if ($retailerResult['updates']['is_retailer_valid'] ?? false) {
+            $gantunganResult = $this->validateGantungan($so);
+            $updates = array_merge($updates, $gantunganResult['updates']);
+        }
+
+        // 3. Validate Stock - only if area is set
+        if ($so->rec_areacode) {
+            $stockResult = $this->validateStock($so);
+            $updates = array_merge($updates, $stockResult['updates']);
+            if (!empty($stockResult['errors'])) {
+                $errors = array_merge($errors, $stockResult['errors']);
+            }
+        }
+
+        // Set validation timestamp
+        $updates['validated_at'] = now();
+        $updates['validation_message'] = empty($errors) ? null : implode('; ', array_unique($errors));
+
+        // Update the record
+        $so->update($updates);
+
+        return [
+            'success' => empty($errors),
+            'errors' => $errors,
+            'updates' => $updates,
+        ];
+    }
+
+    /**
+     * Validate batch of Vendor SOs
+     */
+    public function validateBatch(array $ids): array
+    {
+        $success = 0;
+        $failed = 0;
+        $errors = [];
+
+        $records = VendorSalesOrderH::whereIn('id', $ids)->get();
+
+        foreach ($records as $so) {
+            $result = $this->validateSingle($so);
+            if ($result['success']) {
+                $success++;
+            } else {
+                $failed++;
+                $errors[$so->sales_order_number] = $result['errors'];
+            }
+        }
+
+        return [
+            'total' => count($ids),
+            'success' => $success,
+            'failed' => $failed,
+            'errors' => $errors,
+        ];
+    }
+
+    /**
+     * Validate all pending SOs for a user
+     */
+    public function validateAllPending(int $userId): array
+    {
+        $ids = VendorSalesOrderH::where('user_id', $userId)
+            ->whereNull('validated_at')
+            ->pluck('id')
+            ->toArray();
+
+        return $this->validateBatch($ids);
+    }
+
+    /**
+     * Validate retailer code and business name
+     */
+    protected function validateRetailer(VendorSalesOrderH $so): array
+    {
+        $updates = [];
+        $errors = [];
+
+        if (empty($so->retailer_code)) {
+            $updates['is_retailer_valid'] = false;
+            $updates['is_business_name_valid'] = false;
+            $errors[] = "Retailer code kosong";
+            return ['updates' => $updates, 'errors' => $errors];
+        }
+
+        try {
+            // Cache retailer lookup
+            $cacheKey = "retailer_" . md5($so->retailer_code);
+            $retailer = Cache::remember($cacheKey, self::CACHE_TTL, function () use ($so) {
+                return Retailer::where('code', $so->retailer_code)->first();
+            });
+
+            if (!$retailer) {
+                $updates['is_retailer_valid'] = false;
+                $updates['is_business_name_valid'] = false;
+                $updates['rcm_business_name'] = null;
+                $errors[] = "Retailer code {$so->retailer_code} tidak ditemukan di RCM";
+            } else {
+                $updates['is_retailer_valid'] = true;
+                
+                // Validate business name
+                $rcmName = $retailer->business_name ?? $retailer->name ?? '';
+                $updates['rcm_business_name'] = $rcmName;
+                
+                $csvName = strtolower(trim($so->business_name ?? ''));
+                $rcmNameLower = strtolower(trim($rcmName));
+                
+                if ($csvName !== $rcmNameLower) {
+                    $updates['is_business_name_valid'] = false;
+                    // Not a critical error, just a warning
+                } else {
+                    $updates['is_business_name_valid'] = true;
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::error("VendorSoValidation: Retailer check failed", [
+                'so_id' => $so->id,
+                'error' => $e->getMessage(),
+            ]);
+            $errors[] = "Gagal cek retailer: " . $e->getMessage();
+        }
+
+        return ['updates' => $updates, 'errors' => $errors];
+    }
+
+    /**
+     * Validate gantungan (AR/outstanding debt)
+     * Logic: Invoice ada di tgu_tr_invoice_h_import tapi TIDAK ada di TGU_tr_invoice_d_driver
+     */
+    protected function validateGantungan(VendorSalesOrderH $so): array
+    {
+        $updates = [
+            'has_gantungan' => false,
+            'gantungan_amount' => 0,
+        ];
+
+        if (empty($so->retailer_code)) {
+            return ['updates' => $updates, 'errors' => []];
+        }
+
+        try {
+            // Cache gantungan lookup
+            $cacheKey = "gantungan_" . md5($so->retailer_code . '_' . ($so->rec_areacode ?? ''));
+            
+            $gantunganData = Cache::remember($cacheKey, self::CACHE_TTL, function () use ($so) {
+                return $this->getRetailerGantungan($so->retailer_code, $so->rec_areacode);
+            });
+
+            $updates['has_gantungan'] = $gantunganData['has_gantungan'];
+            $updates['gantungan_amount'] = $gantunganData['total'];
+
+        } catch (\Throwable $e) {
+            Log::error("VendorSoValidation: Gantungan check failed", [
+                'so_id' => $so->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        return ['updates' => $updates, 'errors' => []];
+    }
+
+    /**
+     * Get retailer gantungan from SQL Server
+     */
+    protected function getRetailerGantungan(string $retailerCode, ?string $branchCode = null): array
+    {
+        try {
+            // Query invoice dari h_import yang tidak ada di driver (gantungan)
+            $query = DB::connection('sqlsrv_tgu')
+                ->table('tgu_tr_invoice_h_import as h')
+                ->leftJoin('TGU_tr_invoice_d_driver as d', 'h.invoice_number', '=', 'd.inv_invoice_number')
+                ->where('h.retailer_code', $retailerCode)
+                ->where('h.invoice_date', '>=', '2022-01-01')
+                ->whereNull('d.inv_invoice_number'); // Tidak ada di driver = GANTUNGAN
+
+            // Filter berdasarkan branch jika parameter ada
+            if ($branchCode) {
+                $query->where('h.rec_areacode', $branchCode);
+            }
+
+            $total = $query->sum('h.net_value');
+
+            return [
+                'has_gantungan' => $total > 0,
+                'total' => (float) $total,
+            ];
+        } catch (\Throwable $e) {
+            Log::error('getRetailerGantungan failed: ' . $e->getMessage());
+            return [
+                'has_gantungan' => false,
+                'total' => 0,
+            ];
+        }
+    }
+
+    /**
+     * Validate stock for all detail items
+     * Updates each detail record with stock info and returns summary for header
+     */
+    protected function validateStock(VendorSalesOrderH $so): array
+    {
+        $updates = [
+            'is_sku_valid' => true,
+            'is_stock_sufficient' => true,
+            'valid_sku_count' => 0,
+            'invalid_sku_count' => 0,
+            'available_stock' => 0,
+            'total_qty_ordered' => 0,
+        ];
+        $errors = [];
+
+        if (!$so->rec_areacode) {
+            $updates['is_sku_valid'] = null;
+            $updates['is_stock_sufficient'] = null;
+            return ['updates' => $updates, 'errors' => ['Area belum dipilih']];
+        }
+
+        // Get all detail items
+        $details = $so->details()->get();
+        if ($details->isEmpty()) {
+            $updates['is_sku_valid'] = null;
+            return ['updates' => $updates, 'errors' => []];
+        }
+
+        try {
+            // Get unique SKUs
+            $skuCodes = $details->pluck('stock_keeping_unit')->unique()->filter();
+
+            if ($skuCodes->isEmpty()) {
+                return ['updates' => $updates, 'errors' => []];
+            }
+
+            // Build SKU list for query
+            $skuList = $skuCodes->map(fn($v) => "'" . str_replace("'", "''", $v) . "'")->implode(',');
+            $areaCode = $so->rec_areacode;
+
+            // 1. Check SKU existence from ProductBusiness (master data)
+            $validSkusInMaster = collect(DB::connection('sqlsrv_tgu')
+                ->table('tgu_ms_product_Business')
+                ->whereIn('SKU_Business', $skuCodes)
+                ->pluck('SKU_Business'))
+                ->map(fn($v) => strtolower(trim($v)))
+                ->keyBy(fn($v) => $v);
+
+            // 2. Query stock dari temp_stock_sku - ambil record terbaru per SKU
+            $sql = "
+                SELECT 
+                    sku_order,
+                    stock_akhir
+                FROM (
+                    SELECT 
+                        sku_order,
+                        stock_akhir,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY sku_order
+                            ORDER BY created_at DESC
+                        ) AS RN
+                    FROM temp_stock_sku WITH (NOLOCK)
+                    WHERE sku_order IN ({$skuList})
+                      AND areacode = '{$areaCode}'
+                ) sub
+                WHERE sub.RN = 1
+            ";
+
+            $stockData = collect(DB::connection('sqlsrv_tgu')->select($sql))
+                ->keyBy(fn($item) => strtolower(trim($item->sku_order)));
+
+            $validCount = 0;
+            $invalidCount = 0;
+            $totalStock = 0;
+            $totalQtyOrdered = 0;
+            $insufficientCount = 0;
+            $invalidSkus = [];
+            $insufficientSkus = [];
+
+            // Update each detail record with stock info
+            foreach ($details as $detail) {
+                $sku = strtolower(trim($detail->stock_keeping_unit ?? ''));
+                $qtyOrdered = (float) ($detail->unit_quantity ?? 0);
+                $totalQtyOrdered += $qtyOrdered;
+
+                if (empty($sku)) {
+                    $detail->update([
+                        'is_sku_valid' => null,
+                        'is_stock_available' => null,
+                        'available_stock' => null,
+                    ]);
+                    continue;
+                }
+
+                // Check if SKU exists in master (ProductBusiness)
+                $existsInMaster = $validSkusInMaster->has($sku);
+                
+                // Get stock data from temp_stock_sku
+                $stockRecord = $stockData->get($sku);
+                $stock = $stockRecord ? (float) $stockRecord->stock_akhir : 0;
+                $totalStock += $stock;
+
+                // SKU valid HANYA jika ada di master ProductBusiness
+                $isSkuValid = $existsInMaster;
+                
+                // Stock sufficient jika stock >= qty ordered
+                $isStockSufficient = $stock >= $qtyOrdered;
+
+                // Update detail record
+                $validationMessage = null;
+                if (!$isSkuValid) {
+                    $validationMessage = "SKU tidak ditemukan di master produk";
+                } elseif (!$isStockSufficient) {
+                    $validationMessage = "Stok kurang: {$stock} < {$qtyOrdered}";
+                }
+
+                $detail->update([
+                    'is_sku_valid' => $isSkuValid,
+                    'is_stock_available' => $isStockSufficient,
+                    'available_stock' => $stock,
+                    'validation_message' => $validationMessage,
+                ]);
+
+                if ($isSkuValid) {
+                    $validCount++;
+                    if (!$isStockSufficient) {
+                        $insufficientCount++;
+                        $insufficientSkus[] = "{$detail->stock_keeping_unit} ({$stock}/{$qtyOrdered})";
+                    }
+                } else {
+                    $invalidCount++;
+                    $invalidSkus[] = $detail->stock_keeping_unit;
+                }
+            }
+
+            $updates['valid_sku_count'] = $validCount;
+            $updates['invalid_sku_count'] = $invalidCount;
+            $updates['available_stock'] = $totalStock;
+            $updates['total_qty_ordered'] = $totalQtyOrdered;
+            $updates['is_sku_valid'] = $invalidCount === 0;
+            $updates['is_stock_sufficient'] = $insufficientCount === 0 && $totalStock >= $totalQtyOrdered;
+            $updates['is_stock_valid'] = $updates['is_stock_sufficient'];
+
+            if ($invalidCount > 0) {
+                $errors[] = "SKU tidak ditemukan di master produk: " . implode(', ', array_slice($invalidSkus, 0, 5));
+            }
+            if ($insufficientCount > 0) {
+                $errors[] = "Stok kurang: " . implode(', ', array_slice($insufficientSkus, 0, 5));
+            }
+
+        } catch (\Throwable $e) {
+            Log::error("VendorSoValidation: Stock check failed", [
+                'so_id' => $so->id,
+                'error' => $e->getMessage(),
+            ]);
+            $errors[] = "Gagal cek stock: " . $e->getMessage();
+            $updates['is_sku_valid'] = null;
+            $updates['is_stock_sufficient'] = null;
+        }
+
+        return ['updates' => $updates, 'errors' => $errors];
+    }
+
+    /**
+     * Clear validation cache for a retailer
+     */
+    public function clearCache(string $retailerCode): void
+    {
+        Cache::forget("retailer_" . md5($retailerCode));
+        Cache::forget("gantungan_" . md5($retailerCode . '_'));
+    }
+}

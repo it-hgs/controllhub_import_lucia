@@ -23,11 +23,8 @@ return new class extends Migration
             // - rejected: ditolak
             $table->string('approval_status', 30)->default('pending')->after('upload_status');
             
-            // Reference ke so_approvals jika butuh approval
-            $table->unsignedBigInteger('so_approval_id')->nullable()->after('approval_status');
-            
             // User yang approve/reject
-            $table->unsignedBigInteger('approved_by')->nullable()->after('so_approval_id');
+            $table->unsignedBigInteger('approved_by')->nullable()->after('approval_status');
             
             // Timestamp approve/reject
             $table->timestamp('approved_at')->nullable()->after('approved_by');
@@ -37,14 +34,8 @@ return new class extends Migration
             
             // Index untuk query
             $table->index('approval_status');
-            $table->index('so_approval_id');
-            
-            // Foreign keys
-            $table->foreign('so_approval_id')
-                ->references('id')
-                ->on('so_approvals')
-                ->nullOnDelete();
                 
+            // Foreign key
             $table->foreign('approved_by')
                 ->references('id')
                 ->on('users')
@@ -58,13 +49,10 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('so_heads', function (Blueprint $table) {
-            $table->dropForeign(['so_approval_id']);
             $table->dropForeign(['approved_by']);
             $table->dropIndex(['approval_status']);
-            $table->dropIndex(['so_approval_id']);
             $table->dropColumn([
                 'approval_status',
-                'so_approval_id',
                 'approved_by',
                 'approved_at',
                 'rejection_reason',

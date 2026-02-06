@@ -68,6 +68,7 @@ class AdminPanelProvider extends PanelProvider
                     ->navigationLabel('Role & Permissions'),
             ])
              ->navigationGroups([
+                'Invoice Management',
                  'Finance',
                  'Import',
                  'History',

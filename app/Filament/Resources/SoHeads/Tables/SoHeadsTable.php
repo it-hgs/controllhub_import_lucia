@@ -20,6 +20,7 @@ use Filament\Tables\Table;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use App\Services\SoInvoiceService;
 use App\Models\SqlServer\OrdertakeSalesH;
 
 
@@ -309,36 +310,31 @@ class SoHeadsTable
     }
 
     /**
-     * Get credit limit data with caching
+     * Get credit limit data (real-time, no caching)
      */
     public static function getCachedCreditLimitData(string $retailerCode): array
     {
-        $cacheKey = "so_credit_limit_{$retailerCode}";
-        
-        return Cache::remember($cacheKey, self::CACHE_TTL, function () use ($retailerCode) {
-            try {
-                $retailer = DB::connection('sqlsrv_tgu')
-                    ->table('tgu_ms_retailer')
-                    ->where('code', $retailerCode)
-                    ->select([
-                        DB::raw('CAST(ISNULL(credit_limit, 0) AS DECIMAL(18,2)) as credit_limit'),
-                        'credit_terms',
-                    ])
-                    ->first();
-                
-                return [
-                    'credit_limit' => (float) ($retailer->credit_limit ?? 0),
-                    'to_be_credit_checked' => true, // Default true untuk tgu_ms_retailer
-                    'credit_terms' => $retailer->credit_terms ?? '',
-                ];
-            } catch (\Throwable $e) {
-                return [
-                    'credit_limit' => 0,
-                    'to_be_credit_checked' => false,
-                    'credit_terms' => '',
-                ];
-            }
-        });
+        try {
+            $retailer = DB::connection('sqlsrv_tgu')
+                ->table('tgu_ms_retailer')
+                ->where('code', $retailerCode)
+                ->select([
+                    DB::raw('CAST(ISNULL(credit_limit, 0) AS DECIMAL(18,2)) as credit_limit'),
+                ])
+                ->first();
+            
+            return [
+                'credit_limit' => (float) ($retailer->credit_limit ?? 0),
+                'to_be_credit_checked' => true, // Default true untuk tgu_ms_retailer
+                'credit_terms' => '',
+            ];
+        } catch (\Throwable $e) {
+            return [
+                'credit_limit' => 0,
+                'to_be_credit_checked' => false,
+                'credit_terms' => '',
+            ];
+        }
     }
 
     /**
@@ -436,7 +432,13 @@ class SoHeadsTable
                 // Hide sent records from table (only show pending and failed)
                 $query->where(function ($q) {
                     $q->whereNull('upload_status')
-                      ->orWhere('upload_status', '!=', 'sent');
+                      ->orWhereNotIn('upload_status', ['sent', 'sent_to_invoice']);
+                });
+                
+                // Hide products with so_status = 'Rejected'
+                $query->where(function ($q) {
+                    $q->whereNull('so_status')
+                      ->orWhere('so_status', '!=', 'Rejected');
                 });
                 
                 // Priority sorting:
@@ -474,10 +476,50 @@ class SoHeadsTable
                         $creditData = self::getCachedCreditLimitData($record->retailer_code);
                         $creditLimit = (float) ($creditData['credit_limit'] ?? 0);
                         
+                        // Check stock issues
+                        $stockIssues = [];
+                        $hasInsufficientStock = false;
+                        $hasZeroValueSku = false;
+                        
+                        foreach ($soItems as $item) {
+                            // Check if SKU value is 0
+                            if (empty($item->order_amt) || $item->order_amt <= 0) {
+                                $hasZeroValueSku = true;
+                                $stockIssues[] = "SKU {$item->sku}: Nilai 0";
+                            }
+                            
+                            // Check stock availability (if order_qty_pcs exists)
+                            if (isset($item->order_qty_pcs) && $item->order_qty_pcs > 0) {
+                                // Get available stock from warehouse
+                                try {
+                                    $areaCode = $item->rec_areacode;
+                                    if ($areaCode) {
+                                        $stock = \App\Models\SqlServer\StockGudang::where('sku', $item->sku)
+                                            ->where('area_code', $areaCode)
+                                            ->value('available_stock');
+                                        
+                                        if ($stock !== null && $item->order_qty_pcs > $stock) {
+                                            $hasInsufficientStock = true;
+                                            $stockIssues[] = "SKU {$item->sku}: Minta {$item->order_qty_pcs}, Tersedia {$stock}";
+                                        }
+                                    }
+                                } catch (\Throwable $e) {
+                                    // Ignore stock check errors
+                                }
+                            }
+                        }
+                        
                         // Determine status
                         $percentage = $creditLimit > 0 ? ($totalAmount / $creditLimit) * 100 : 0;
                         
-                        if ($totalAmount > $creditLimit && $creditLimit > 0) {
+                        // Priority: Stock issues > Credit limit issues
+                        if ($hasInsufficientStock) {
+                            $status = "🚫 Stock Tidak Cukup";
+                            $statusColor = "text-red-700 font-bold";
+                        } elseif ($hasZeroValueSku) {
+                            $status = "⚠️ Ada SKU Nilai 0";
+                            $statusColor = "text-orange-600 font-bold";
+                        } elseif ($totalAmount > $creditLimit && $creditLimit > 0) {
                             $status = "⚠️ Order Melebihi Limit";
                             $statusColor = "text-red-600 font-bold";
                         } elseif ($percentage >= 80 && $creditLimit > 0) {
@@ -499,6 +541,20 @@ class SoHeadsTable
                         $html .= "Total Amount: <span class='font-semibold'>Rp {$totalAmountFormatted}</span>";
                         $html .= "</div>";
                         $html .= "<div class='text-sm {$statusColor}'>{$status}</div>";
+                        
+                        // Show stock issues details if any
+                        if (!empty($stockIssues) && count($stockIssues) <= 3) {
+                            $html .= "<div class='text-xs text-red-600 dark:text-red-400 mt-1'>";
+                            foreach ($stockIssues as $issue) {
+                                $html .= "<div>• {$issue}</div>";
+                            }
+                            $html .= "</div>";
+                        } elseif (count($stockIssues) > 3) {
+                            $html .= "<div class='text-xs text-red-600 dark:text-red-400 mt-1'>";
+                            $html .= "• " . count($stockIssues) . " SKU bermasalah";
+                            $html .= "</div>";
+                        }
+                        
                         $html .= "</div>";
                         
                         return new \Illuminate\Support\HtmlString($html);
@@ -584,6 +640,7 @@ class SoHeadsTable
                 TextColumn::make('store_type')
                     ->label('Tipe Toko')
                     ->toggleable()
+                    // ->searchable()
                     ->badge()
                     ->state(function ($record) {
                         $retailerCode = $record->retailer_code;
@@ -605,6 +662,61 @@ class SoHeadsTable
                         'credit' => 'heroicon-o-credit-card',
                         default => 'heroicon-o-question-mark-circle',
                     }),
+
+                 // Kolom Payment Method - dari master toko (0=Cash, 1=Credit)
+                SelectColumn::make('payment_method')
+                    ->label('Bayar')
+                    ->options([
+                        '0' => 'Cash',
+                        '1' => 'Credit',
+                    ])
+                    ->placeholder('-')
+                    ->selectablePlaceholder(false)
+                    ->disableOptionWhen(function (string $value, $record): bool {
+                        // Ambil tipe toko dari master (sales_attribute)
+                        $retailerCode = $record->retailer_code;
+                        if (empty($retailerCode)) return false;
+                        
+                        $cached = self::getCachedRetailerData($retailerCode);
+                        $salesAttribute = strtolower(trim($cached['sales_attribute'] ?? ''));
+                        
+                        // Jika toko Cash, disable opsi Credit (value '1')
+                        if (in_array($salesAttribute, ['cash', 'tunai', '0', 'cash/ transfer', 'cash/transfer'])) {
+                            return $value === '1'; // Disable Credit option
+                        }
+                        
+                        // Jika tidak ada data atau toko Credit, semua opsi boleh
+                        return false;
+                    })
+                    ->rules([
+                        function () {
+                            return function (string $attribute, $value, \Closure $fail) {
+                                // Validasi backend: cek apakah perubahan sesuai dengan master toko
+                                $record = \Illuminate\Support\Facades\Request::route('record');
+                                if (!$record) return;
+                                
+                                $retailerCode = $record->retailer_code;
+                                if (empty($retailerCode)) return;
+                                
+                                try {
+                                    $retailer = \App\Models\SqlServer\Retailer::where('code', $retailerCode)->first();
+                                    if (!$retailer) return;
+                                    
+                                    $salesAttribute = strtolower(trim((string) $retailer->sales_attribute));
+                                    $isCashStore = in_array($salesAttribute, ['cash', 'tunai', '0', 'cash/ transfer', 'cash/transfer']);
+                                    
+                                    // Jika toko Cash tapi pilih Credit, tolak
+                                    if ($isCashStore && $value === '1') {
+                                        $fail('Toko ini adalah Cash Store, tidak bisa menggunakan Credit.');
+                                    }
+                                } catch (\Throwable $e) {
+                                    // Ignore validation error jika tidak bisa connect ke SQL Server
+                                }
+                            };
+                        }
+                    ])
+                    ->sortable()
+                    ->searchable(),
 
                 TextColumn::make('gantungan')
                     ->label('Gantungan')
@@ -935,155 +1047,6 @@ class SoHeadsTable
                     ->sortable()
                     ->searchable(),
 
-                // =====================================================
-                // KOLOM STOCK PER UNIT BISNIS (DISABLED - pakai temp_stock_sku)
-                // Uncomment jika ingin menampilkan stock per unit bisnis
-                // =====================================================
-                /*
-                TextColumn::make('stock_heinz')
-                    ->label('Heinz')
-                    ->numeric()
-                    ->badge()
-                    ->sortable()
-                    ->color(function ($state, $record) {
-                        if ($state === null) return 'gray';
-                        if ($state <= 0) return 'danger';
-                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
-                        return 'success';
-                    })
-                    ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok Heinz: {$state}")
-                    ->toggleable(isToggledHiddenByDefault: false),
-
-                TextColumn::make('stock_heinz_project')
-                    ->label('Heinz Project')
-                    ->numeric()
-                    ->badge()
-                    ->sortable()
-                    ->color(function ($state, $record) {
-                        if ($state === null) return 'gray';
-                        if ($state <= 0) return 'danger';
-                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
-                        return 'success';
-                    })
-                    ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok Heinz Project: {$state}")
-                    ->toggleable(isToggledHiddenByDefault: false),
-
-                TextColumn::make('stock_multi')
-                    ->label('Multi')
-                    ->numeric()
-                    ->badge()
-                    ->sortable()
-                    ->color(function ($state, $record) {
-                        if ($state === null) return 'gray';
-                        if ($state <= 0) return 'danger';
-                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
-                        return 'success';
-                    })
-                    ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok Multi: {$state}")
-                    ->toggleable(isToggledHiddenByDefault: true),
-
-                TextColumn::make('stock_trading')
-                    ->label('Trading')
-                    ->numeric()
-                    ->badge()
-                    ->sortable()
-                    ->color(function ($state, $record) {
-                        if ($state === null) return 'gray';
-                        if ($state <= 0) return 'danger';
-                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
-                        return 'success';
-                    })
-                    ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok Trading: {$state}")
-                    ->toggleable(isToggledHiddenByDefault: true),
-
-                TextColumn::make('stock_dai')
-                    ->label('DAI')
-                    ->numeric()
-                    ->badge()
-                    ->sortable()
-                    ->color(function ($state, $record) {
-                        if ($state === null) return 'gray';
-                        if ($state <= 0) return 'danger';
-                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
-                        return 'success';
-                    })
-                    ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok DAI: {$state}")
-                    ->toggleable(isToggledHiddenByDefault: true),
-
-                TextColumn::make('stock_japfa')
-                    ->label('Japfa')
-                    ->numeric()
-                    ->badge()
-                    ->sortable()
-                    ->color(function ($state, $record) {
-                        if ($state === null) return 'gray';
-                        if ($state <= 0) return 'danger';
-                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
-                        return 'success';
-                    })
-                    ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok Japfa: {$state}")
-                    ->toggleable(isToggledHiddenByDefault: true),
-
-                TextColumn::make('stock_unilever')
-                    ->label('Unilever')
-                    ->numeric()
-                    ->badge()
-                    ->sortable()
-                    ->color(function ($state, $record) {
-                        if ($state === null) return 'gray';
-                        if ($state <= 0) return 'danger';
-                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
-                        return 'success';
-                    })
-                    ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok Unilever: {$state}")
-                    ->toggleable(isToggledHiddenByDefault: true),
-
-                TextColumn::make('stock_gain_yum')
-                    ->label('Gain Yum')
-                    ->numeric()
-                    ->badge()
-                    ->sortable()
-                    ->color(function ($state, $record) {
-                        if ($state === null) return 'gray';
-                        if ($state <= 0) return 'danger';
-                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
-                        return 'success';
-                    })
-                    ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok Gain Yum: {$state}")
-                    ->toggleable(isToggledHiddenByDefault: true),
-
-                TextColumn::make('stock_bukamart')
-                    ->label('BukaMart')
-                    ->numeric()
-                    ->badge()
-                    ->sortable()
-                    ->color(function ($state, $record) {
-                        if ($state === null) return 'gray';
-                        if ($state <= 0) return 'danger';
-                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
-                        return 'success';
-                    })
-                    ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok BukaMart: {$state}")
-                    ->toggleable(isToggledHiddenByDefault: true),
-
-                TextColumn::make('stock_mitra_bukalapak')
-                    ->label('Mitra Bukalapak')
-                    ->numeric()
-                    ->badge()
-                    ->sortable()
-                    ->color(function ($state, $record) {
-                        if ($state === null) return 'gray';
-                        if ($state <= 0) return 'danger';
-                        if ($record->order_quantity && $state < $record->order_quantity) return 'warning';
-                        return 'success';
-                    })
-                    ->tooltip(fn($state) => $state === null ? 'Belum divalidasi' : "Stok Mitra Bukalapak: {$state}")
-                    ->toggleable(isToggledHiddenByDefault: true),
-                */
-                // =====================================================
-                // END KOLOM STOCK PER UNIT BISNIS
-                // =====================================================
-
                 TextColumn::make('available_stock')
                     ->label('Stok Tersedia')
                     ->numeric()
@@ -1107,8 +1070,7 @@ class SoHeadsTable
                         return "Stok mencukupi: {$state}";
                     }),
 
-                // Kolom Unit Bisnis (hidden - tidak digunakan karena stock diambil dari temp_stock_sku total)
-                /*
+                // Kolom Unit Bisnis - WAJIB untuk sync ke RCM
                 TextColumn::make('preferred_unit_bisnis')
                     ->label('Unit Bisnis')
                     ->badge()
@@ -1125,10 +1087,13 @@ class SoHeadsTable
                         'Mitra Bukalapak' => 'primary',
                         default => 'gray',
                     })
-                    ->placeholder('-')
+                    ->placeholder('Belum diset')
                     ->sortable()
                     ->searchable(),
-                */
+
+                TextColumn::make('so_status')
+                    ->label('Status SO')
+                    ->toggleable(isToggledHiddenByDefault: true),
 
                 TextColumn::make('upload_status')
                     ->label('Upload')
@@ -1167,7 +1132,7 @@ class SoHeadsTable
                     ->options([
                         'Closed' => 'Closed',
                         'Rejected' => 'Rejected',
-                    ]),
+                    ]), // Default: hide Rejected
                 SelectFilter::make('upload_status')
                     ->options([
                         'pending' => 'Pending',
@@ -1268,13 +1233,13 @@ class SoHeadsTable
                         $livewire->dispatch('$refresh');
                     }),
 
-                Action::make('validateRetailer')
-                    ->label('Validasi Retailer')
-                    ->icon('heroicon-o-shield-check')
-                    ->color('info')
+                Action::make('validateAll')
+                    ->label('Validasi Lengkap (Retailer + SKU)')
+                    ->icon('heroicon-o-check-badge')
+                    ->color('success')
                     ->requiresConfirmation()
-                    ->modalHeading('Validasi Retailer Code?')
-                    ->modalDescription('Proses ini akan mengecek retailer_code, business_name, dan status Special Retail ke database SQL Server.')
+                    ->modalHeading('Validasi Lengkap Data SO?')
+                    ->modalDescription('Proses ini akan validasi Retailer Code, Business Name, Payment Method, dan Stock SKU sekaligus. Proses bisa memakan waktu 5-30 detik tergantung jumlah data.')
                     ->modalSubmitActionLabel('Ya, Validasi Sekarang')
                     ->action(function (\Livewire\Component $livewire) {
                         $userId = Auth::id();
@@ -1285,9 +1250,11 @@ class SoHeadsTable
                             ->get();
 
                         if ($pending->isEmpty()) {
+                            $currentUser = \Illuminate\Support\Facades\Auth::user();
                             Notification::make()
                                 ->title('Tidak ada SO pending')
                                 ->warning()
+                                ->sendToDatabase($currentUser)
                                 ->send();
                             return;
                         }
@@ -1300,6 +1267,15 @@ class SoHeadsTable
                         $specialRetailerCount = 0;
                         $specialRetailerCodes = [];
 
+                        // Auto-set preferred_unit_bisnis ke Heinz jika masih kosong
+                        $emptyUnitBisnis = $pending->where('preferred_unit_bisnis', null)->count();
+                        if ($emptyUnitBisnis > 0) {
+                            \App\Models\SoHead::where('user_id', $userId)
+                                ->where('upload_status', 'pending')
+                                ->whereNull('preferred_unit_bisnis')
+                                ->update(['preferred_unit_bisnis' => 'Heinz']);
+                        }
+
                         // Get unique retailer codes
                         $retailerCodes = $pending->pluck('retailer_code')->unique()->filter();
 
@@ -1308,10 +1284,13 @@ class SoHeadsTable
                                 ->get()
                                 ->keyBy('code');
                         } catch (\Throwable $e) {
+                            $currentUser = \Illuminate\Support\Facades\Auth::user();
                             Notification::make()
                                 ->title('Gagal connect ke SQL Server')
                                 ->body($e->getMessage())
                                 ->danger()
+                                ->persistent()
+                                ->sendToDatabase($currentUser)
                                 ->send();
                             return;
                         }
@@ -1354,6 +1333,31 @@ class SoHeadsTable
                                     $errors['business_name'][] = "{$so->retailer_code}: {$so->business_name} → {$rcmDisplayName}";
                                 } else {
                                     $updates['is_business_name_valid'] = true;
+                                }
+                                
+                                // 3. Update/Validate payment_method from sales_attribute
+                                $attr = strtolower(trim((string) ($retailer->sales_attribute ?? '')));
+                                if (!empty($attr)) {
+                                    // Tentukan payment method yang benar dari master toko
+                                    $correctPaymentMethod = null;
+                                    if (in_array($attr, ['cash', 'tunai', '0', 'cash/ transfer', 'cash/transfer'])) {
+                                        $correctPaymentMethod = '0'; // Cash
+                                    } elseif (in_array($attr, ['credit', 'kredit', 'tempo']) || (is_numeric($attr) && (int)$attr > 0)) {
+                                        $correctPaymentMethod = '1'; // Credit
+                                    } else {
+                                        $correctPaymentMethod = '0'; // Default Cash
+                                    }
+                                    
+                                    // Cek apakah ada ketidaksesuaian (potensi kecurangan)
+                                    if (!empty($so->payment_method) && $so->payment_method !== $correctPaymentMethod) {
+                                        // Reset ke nilai yang benar
+                                        $updates['payment_method'] = $correctPaymentMethod;
+                                        $msgAppend .= " Payment method direset dari '{$so->payment_method}' ke '{$correctPaymentMethod}' sesuai master toko.";
+                                        $errors['payment_mismatch'][] = "{$so->retailer_code}: {$so->business_name} (diubah ke " . ($correctPaymentMethod === '0' ? 'Cash' : 'Credit') . ")";
+                                    } elseif (empty($so->payment_method)) {
+                                        // Isi payment_method jika masih kosong
+                                        $updates['payment_method'] = $correctPaymentMethod;
+                                    }
                                 }
                             }
 
@@ -1415,6 +1419,22 @@ class SoHeadsTable
                                 ->sendToDatabase($currentUser);
                         }
 
+                        if (!empty($errors['payment_mismatch'])) {
+                            $hasErrors = true;
+                            $uniqueErrors = array_unique($errors['payment_mismatch']);
+                            $count = count($uniqueErrors);
+                            $list = implode("\n", array_slice($uniqueErrors, 0, 5));
+                            if ($count > 5)
+                                $list .= "\n+" . ($count - 5) . " lainnya";
+
+                            Notification::make()
+                                ->title("🔒 Payment Method Direset ({$count})")
+                                ->body("Payment method tidak sesuai master toko dan telah direset:\n{$list}")
+                                ->warning()
+                                ->persistent()
+                                ->sendToDatabase($currentUser);
+                        }
+
                         if (!$hasErrors) {
                             Notification::make()
                                 ->title('Validasi Selesai')
@@ -1434,14 +1454,183 @@ class SoHeadsTable
                         if (!empty($errors['business_name'])) {
                             $summaryParts[] = "⚠️ " . count(array_unique($errors['business_name'])) . " Nama Beda";
                         }
+                        if (!empty($errors['payment_mismatch'])) {
+                            $summaryParts[] = "🔒 " . count(array_unique($errors['payment_mismatch'])) . " Payment Direset";
+                        }
                         
                         $summaryText = empty($summaryParts) ? 'Semua data valid.' : implode(' | ', $summaryParts);
                         
                         Notification::make()
-                            ->title($hasErrors ? 'Validasi Selesai dengan Isu' : 'Validasi Sukses')
+                            ->title($hasErrors ? 'Validasi Retailer Selesai dengan Isu' : 'Validasi Retailer Sukses')
                             ->body($summaryText)
                             ->status($hasErrors ? 'warning' : 'success')
+                            ->sendToDatabase($currentUser)
                             ->send();
+
+                        // ===========================
+                        // STEP 2: VALIDASI SKU STOCK
+                        // ===========================
+                        
+                        Notification::make()
+                            ->title('Memulai validasi SKU Stock...')
+                            ->body('Mohon tunggu, proses sedang berjalan.')
+                            ->info()
+                            ->send();
+
+                        $skuErrors = [];
+                        $noAreaErrors = [];
+
+                        // Group SO by area
+                        $groupedByArea = $pending->groupBy('rec_areacode');
+
+                        foreach ($groupedByArea as $areaCode => $soRecords) {
+                            // Skip jika area kosong
+                            if (empty($areaCode)) {
+                                foreach ($soRecords as $so) {
+                                    $so->update([
+                                        'is_sku_valid' => null,
+                                        'available_stock' => null,
+                                    ]);
+                                    $noAreaErrors[] = $so->so_number;
+                                }
+                                continue;
+                            }
+
+                            // Get unique SKUs for this area
+                            $skuCodes = $soRecords->pluck('principal_stock_keeping_unit')->unique()->filter();
+
+                            if ($skuCodes->isEmpty()) {
+                                continue;
+                            }
+
+                            try {
+                                $skuList = $skuCodes->map(fn($v) => "'" . str_replace("'", "''", $v) . "'")->implode(',');
+
+                                // Query stock dari temp_stock_sku - ambil record terbaru per SKU
+                                $sql = "
+                                    SELECT 
+                                        sku_order,
+                                        stock_akhir
+                                    FROM (
+                                        SELECT 
+                                            sku_order,
+                                            stock_akhir,
+                                            ROW_NUMBER() OVER (
+                                                PARTITION BY sku_order
+                                                ORDER BY created_at DESC
+                                            ) AS RN
+                                        FROM temp_stock_sku WITH (NOLOCK)
+                                        WHERE sku_order IN ({$skuList})
+                                          AND areacode = '{$areaCode}'
+                                    ) sub
+                                    WHERE sub.RN = 1
+                                ";
+                                
+                                $stockData = collect(\Illuminate\Support\Facades\DB::connection('sqlsrv_tgu')
+                                    ->select($sql))
+                                    ->keyBy(fn($item) => strtolower(trim($item->sku_order)));
+
+                                // Update each record
+                                foreach ($soRecords as $so) {
+                                    $sku = strtolower(trim($so->principal_stock_keeping_unit ?? ''));
+                                    
+                                    if (empty($sku)) {
+                                        $so->update([
+                                            'is_sku_valid' => null, 
+                                            'available_stock' => null,
+                                        ]);
+                                        continue;
+                                    }
+                                    
+                                    $stockRecord = $stockData->get($sku);
+                                    $totalStock = $stockRecord ? (int) $stockRecord->stock_akhir : 0;
+                                    $isValid = $totalStock > 0;
+                                    
+                                    $updates = [
+                                        'is_sku_valid' => $isValid,
+                                        'available_stock' => $totalStock,
+                                    ];
+
+                                    if (!$isValid) {
+                                        $skuErrors[] = $so->principal_stock_keeping_unit;
+                                        $msgAppend = " SKU {$so->principal_stock_keeping_unit} tidak tersedia di stok area {$areaCode}.";
+                                        $updates['upload_message'] = trim(($so->upload_message ?? '') . $msgAppend);
+                                    }
+
+                                    $so->update($updates);
+                                }
+
+                            } catch (\Throwable $e) {
+                                $currentUser = \Illuminate\Support\Facades\Auth::user();
+                                Notification::make()
+                                    ->title('Gagal validasi SKU di area ' . $areaCode)
+                                    ->body($e->getMessage())
+                                    ->danger()
+                                    ->persistent()
+                                    ->sendToDatabase($currentUser)
+                                    ->send();
+                                continue;
+                            }
+                        } // end foreach area
+            
+                        // Show SKU notifications
+                        if (!empty($noAreaErrors)) {
+                            $count = count(array_unique($noAreaErrors));
+                            Notification::make()
+                                ->title("⚠️ SO Tanpa Area ({$count})")
+                                ->body('Beberapa SO tidak memiliki area. Pilih area saat import untuk validasi stok.')
+                                ->warning()
+                                ->persistent()
+                                ->sendToDatabase($currentUser);
+                        }
+
+                        if (!empty($skuErrors)) {
+                            $hasErrors = true;
+                            $uniqueSkuErrors = array_unique($skuErrors);
+                            $count = count($uniqueSkuErrors);
+                            $list = implode(', ', array_slice($uniqueSkuErrors, 0, 5));
+                            if ($count > 5)
+                                $list .= ", +" . ($count - 5) . " more";
+
+                            Notification::make()
+                                ->title("❌ SKU Tidak Valid ({$count})")
+                                ->body("SKU tidak ditemukan atau stok habis di gudang:\n{$list}")
+                                ->danger()
+                                ->persistent()
+                                ->sendToDatabase($currentUser);
+                        }
+
+                        // Final summary notification
+                        $finalSummaryParts = [];
+                        if ($specialRetailerCount > 0) {
+                            $finalSummaryParts[] = "⭐ {$specialRetailerCount} Special Retailer";
+                        }
+                        if (!empty($errors['retailer'])) {
+                            $finalSummaryParts[] = "❌ " . count(array_unique($errors['retailer'])) . " Retailer Invalid";
+                        }
+                        if (!empty($errors['business_name'])) {
+                            $finalSummaryParts[] = "⚠️ " . count(array_unique($errors['business_name'])) . " Nama Beda";
+                        }
+                        if (!empty($errors['payment_mismatch'])) {
+                            $finalSummaryParts[] = "🔒 " . count(array_unique($errors['payment_mismatch'])) . " Payment Direset";
+                        }
+                        if (!empty($skuErrors)) {
+                            $finalSummaryParts[] = "📦 " . count(array_unique($skuErrors)) . " SKU Invalid";
+                        }
+                        if (!empty($noAreaErrors)) {
+                            $finalSummaryParts[] = "⚠️ " . count(array_unique($noAreaErrors)) . " Tanpa Area";
+                        }
+                        
+                        $finalSummaryText = empty($finalSummaryParts) ? 'Semua validasi berhasil! ✅' : implode(' | ', $finalSummaryParts);
+                        
+                        Notification::make()
+                            ->title($hasErrors ? '✅ Validasi Lengkap Selesai (Ada Isu)' : '✅ Validasi Lengkap Sukses!')
+                            ->body($finalSummaryText)
+                            ->status($hasErrors ? 'warning' : 'success')
+                            ->persistent()
+                            ->send();
+
+                        $livewire->dispatch('$refresh');
 
                     }),
 
@@ -1462,9 +1651,11 @@ class SoHeadsTable
                             ->get();
 
                         if ($pending->isEmpty()) {
+                            $currentUser = \Illuminate\Support\Facades\Auth::user();
                             Notification::make()
                                 ->title('Tidak ada SO pending')
                                 ->warning()
+                                ->sendToDatabase($currentUser)
                                 ->send();
                             return;
                         }
@@ -1554,10 +1745,13 @@ class SoHeadsTable
                                 }
 
                             } catch (\Throwable $e) {
+                                $currentUser = \Illuminate\Support\Facades\Auth::user();
                                 Notification::make()
                                     ->title('Gagal connect ke SQL Server')
                                     ->body($e->getMessage())
                                     ->danger()
+                                    ->persistent()
+                                    ->sendToDatabase($currentUser)
                                     ->send();
                                 return;
                             }
@@ -1568,9 +1762,12 @@ class SoHeadsTable
 
                         if (!empty($noAreaErrors)) {
                             $count = count(array_unique($noAreaErrors));
+                            $title = "⚠️ SO Tanpa Area ({$count})";
+                            $body = 'Beberapa SO tidak memiliki area. Pilih area saat import untuk validasi stok.';
+                            
                             Notification::make()
-                                ->title("⚠️ SO Tanpa Area ({$count})")
-                                ->body('Beberapa SO tidak memiliki area. Pilih area saat import untuk validasi stok.')
+                                ->title($title)
+                                ->body($body)
                                 ->warning()
                                 ->persistent()
                                 ->sendToDatabase($currentUser);
@@ -1583,9 +1780,12 @@ class SoHeadsTable
                             if ($count > 5)
                                 $list .= ", +" . ($count - 5) . " more";
 
+                            $title = "❌ SKU Tidak Valid ({$count})";
+                            $body = "SKU tidak ditemukan atau stok habis di gudang:\n{$list}";
+                            
                             Notification::make()
-                                ->title("❌ SKU Tidak Valid ({$count})")
-                                ->body("SKU tidak ditemukan atau stok habis di gudang:\n{$list}")
+                                ->title($title)
+                                ->body($body)
                                 ->danger()
                                 ->persistent()
                                 ->sendToDatabase($currentUser);
@@ -1594,11 +1794,15 @@ class SoHeadsTable
                                 ->title('Validasi SKU Selesai dengan Isu')
                                 ->body('Cek notifikasi untuk detail kesalahan.')
                                 ->warning()
+                                ->sendToDatabase($currentUser)
                                 ->send();
                         } else if (empty($noAreaErrors)) {
+                            $title = 'Validasi SKU Sukses';
+                            $body = 'Semua SKU memiliki stok tersedia!';
+                            
                             Notification::make()
-                                ->title('Validasi SKU Sukses')
-                                ->body('Semua SKU memiliki stok tersedia!')
+                                ->title($title)
+                                ->body($body)
                                 ->success()
                                 ->sendToDatabase($currentUser);
 
@@ -1606,6 +1810,7 @@ class SoHeadsTable
                                 ->title('Validasi SKU Sukses')
                                 ->body('Semua SKU valid dan memiliki stok.')
                                 ->success()
+                                ->sendToDatabase($currentUser)
                                 ->send();
                         }
                     }),
@@ -1758,9 +1963,15 @@ class SoHeadsTable
                             $service = app(\App\Services\SoSyncService::class);
                             $result = $service->syncMultiple($cleanRecords->pluck('id')->toArray(), $forcedAreaCode);
                             
+                            // ========== DUAL-PATH: Send to Invoice Path ==========
+                            /** @var \App\Services\SoInvoiceService $invoiceService */
+                            $invoiceService = app(\App\Services\SoInvoiceService::class);
+                            $invoiceResults = $invoiceService->batchProcessToInvoice($cleanRecords->pluck('so_number')->toArray());
+                            // ====================================================
+                            
                             Notification::make()
-                                ->title('Kirim Semua Selesai')
-                                ->body("Berhasil: {$result['success']}, Gagal: {$result['failed']}")
+                                ->title('Kirim Semua Selesai (Dual-Path)')
+                                ->body("Ordertake - Berhasil: {$result['success']}, Gagal: {$result['failed']}\nInvoice - Berhasil: {$invoiceResults['success']}, Gagal: {$invoiceResults['failed']}")
                                 ->success()
                                 ->send();
                         }),
@@ -1805,11 +2016,15 @@ class SoHeadsTable
                         $outstanding = self::getRetailerOutstanding($retailerCode);
                         
                         if ($outstanding > 0) {
+                            $title = '❌ Tidak Dapat Mengirim SO';
+                            $body = "Customer {$record->business_name} ({$retailerCode}) memiliki GANTUNGAN sebesar:\n\nRp " . number_format($outstanding, 0, ',', '.') . "\n\nLunasi terlebih dahulu sebelum mengirim SO baru.";
+                            
                             Notification::make()
-                                ->title('❌ Tidak Dapat Mengirim SO')
-                                ->body("Customer {$record->business_name} ({$retailerCode}) memiliki GANTUNGAN sebesar:\n\nRp " . number_format($outstanding, 0, ',', '.') . "\n\nLunasi terlebih dahulu sebelum mengirim SO baru.")
+                                ->title($title)
+                                ->body($body)
                                 ->danger()
                                 ->persistent()
+                                ->sendToDatabase(Auth::user())
                                 ->send();
                             return;
                         }
@@ -1827,9 +2042,12 @@ class SoHeadsTable
                         
                         // Credit limit validation is now BLOCKING - cannot send if exceeded
                         if (!$creditValidation['valid']) {
+                            $title = '❌ Credit Limit Terlampaui';
+                            $body = "Customer {$record->business_name} ({$retailerCode}):\n\n{$creditValidation['error']}\n\nSO tidak dapat dikirim. Hubungi finance untuk menaikkan limit atau lunasi invoice yang ada.";
+                            
                             Notification::make()
-                                ->title('❌ Credit Limit Terlampaui')
-                                ->body("Customer {$record->business_name} ({$retailerCode}):\n\n{$creditValidation['error']}\n\nSO tidak dapat dikirim. Hubungi finance untuk menaikkan limit atau lunasi invoice yang ada.")
+                                ->title($title)
+                                ->body($body)
                                 ->danger()
                                 ->persistent()
                                 ->send();
@@ -1839,23 +2057,101 @@ class SoHeadsTable
                         
                         // ========== VALIDASI MINIMUM ORDER ==========
                         if ($totalOrderValue < 55000) {
+                            $title = '❌ Nilai Order Tidak Mencukupi';
+                            $body = "SO {$record->so_number}:\n\nNilai order Rp " . number_format($totalOrderValue, 0, ',', '.') . "\n\nMinimal order adalah Rp 55.000";
+                            
                             Notification::make()
-                                ->title('❌ Nilai Order Tidak Mencukupi')
-                                ->body("SO {$record->so_number}:\n\nNilai order Rp " . number_format($totalOrderValue, 0, ',', '.') . "\n\nMinimal order adalah Rp 55.000")
+                                ->title($title)
+                                ->body($body)
                                 ->danger()
                                 ->persistent()
+                                ->sendToDatabase(Auth::user())
                                 ->send();
                             return;
                         }
                         // ============================================
                         
-                        // ========== VALIDASI DUPLICATE SO (SUDAH DI RCM) ==========
-                        if (self::isSoNumberInRcm($record->so_number)) {
+                        // ========== VALIDASI STOCK AVAILABILITY ==========
+                        $soItems = \App\Models\SoHead::where('so_number', $record->so_number)
+                            ->where('user_id', $record->user_id)
+                            ->get();
+                        
+                        $stockErrors = [];
+                        $zeroValueSkus = [];
+                        
+                        foreach ($soItems as $item) {
+                            // Check if SKU has zero value
+                            if (empty($item->order_amt) || $item->order_amt <= 0) {
+                                $zeroValueSkus[] = "SKU {$item->sku}: Nilai order = 0";
+                            }
+                            
+                            // Check stock availability
+                            if (isset($item->order_qty_pcs) && $item->order_qty_pcs > 0) {
+                                try {
+                                    $areaCode = $item->rec_areacode ?? $forcedAreaCode;
+                                    if ($areaCode) {
+                                        $stock = \App\Models\SqlServer\StockGudang::where('sku', $item->sku)
+                                            ->where('area_code', $areaCode)
+                                            ->value('available_stock');
+                                        
+                                        if ($stock !== null && $item->order_qty_pcs > $stock) {
+                                            $stockErrors[] = "SKU {$item->sku}: Minta {$item->order_qty_pcs} pcs, Stock tersedia: {$stock} pcs";
+                                        }
+                                    }
+                                } catch (\Throwable $e) {
+                                    \Illuminate\Support\Facades\Log::error("Stock check failed for SKU {$item->sku}: " . $e->getMessage());
+                                }
+                            }
+                        }
+                        
+                        // Block if insufficient stock
+                        if (!empty($stockErrors)) {
+                            $errorMessage = "SO {$record->so_number} tidak dapat dikirim.\n\nStock tidak mencukupi:\n\n";
+                            $errorMessage .= implode("\n", array_slice($stockErrors, 0, 5));
+                            if (count($stockErrors) > 5) {
+                                $errorMessage .= "\n\n... dan " . (count($stockErrors) - 5) . " SKU lainnya";
+                            }
+                            
                             Notification::make()
-                                ->title('❌ SO Sudah Ada di RCM')
-                                ->body("SO {$record->so_number} sudah pernah dikirim ke RCM.\n\nTidak dapat mengirim SO yang sama dua kali.")
+                                ->title('🚫 Stock Tidak Cukup')
+                                ->body($errorMessage)
                                 ->danger()
                                 ->persistent()
+                                ->sendToDatabase(Auth::user())
+                                ->send();
+                            return;
+                        }
+                        
+                        // Block if any SKU has zero value
+                        if (!empty($zeroValueSkus)) {
+                            $errorMessage = "SO {$record->so_number} tidak dapat dikirim.\n\nAda SKU dengan nilai 0:\n\n";
+                            $errorMessage .= implode("\n", array_slice($zeroValueSkus, 0, 5));
+                            if (count($zeroValueSkus) > 5) {
+                                $errorMessage .= "\n\n... dan " . (count($zeroValueSkus) - 5) . " SKU lainnya";
+                            }
+                            
+                            Notification::make()
+                                ->title('⚠️ SKU Nilai 0')
+                                ->body($errorMessage)
+                                ->warning()
+                                ->persistent()
+                                ->sendToDatabase(Auth::user())
+                                ->send();
+                            return;
+                        }
+                        // ================================================
+                        
+                        // ========== VALIDASI DUPLICATE SO (SUDAH DI RCM) ==========
+                        if (self::isSoNumberInRcm($record->so_number)) {
+                            $title = '❌ SO Sudah Ada di RCM';
+                            $body = "SO {$record->so_number} sudah pernah dikirim ke RCM.\n\nTidak dapat mengirim SO yang sama dua kali.";
+                            
+                            Notification::make()
+                                ->title($title)
+                                ->body($body)
+                                ->danger()
+                                ->persistent()
+                                ->sendToDatabase(Auth::user())
                                 ->send();
                             return;
                         }
@@ -1868,22 +2164,86 @@ class SoHeadsTable
                             ->info()
                             ->send();
                         
-                        /** @var \App\Services\SoSyncService $service */
-                        $service = app(\App\Services\SoSyncService::class);
-                        $result = $service->syncToRcm($record, false, $forcedAreaCode);
+                        // ========== DUAL-PATH: Send to both Ordertake & Invoice ==========
+                        $ordertakeSuccess = false;
+                        $invoiceSuccess = false;
+                        $orderCodeH = null;
+                        $invoiceOrderCode = null;
+                        $errors = [];
                         
-                        if ($result['success']) {
+                        // PATH 1: Ordertake (existing)
+                        /** @var \App\Services\SoSyncService $syncService */
+                        $syncService = app(\App\Services\SoSyncService::class);
+                        $syncResult = $syncService->syncToRcm($record, false, $forcedAreaCode);
+                        
+                        if ($syncResult['success']) {
+                            $ordertakeSuccess = true;
+                            $orderCodeH = $syncResult['order_code_h'];
+                        } else {
+                            $errors[] = "Ordertake: {$syncResult['error']}";
+                        }
+                        
+                        // PATH 2: Invoice Approval (new)
+                        /** @var \App\Services\SoInvoiceService $invoiceService */
+                        $invoiceService = app(\App\Services\SoInvoiceService::class);
+                        try {
+                            $invoiceResult = $invoiceService->processSoToInvoice($record->so_number);
+                            if ($invoiceResult['success'] ?? false) {
+                                $invoiceSuccess = true;
+                                $invoiceOrderCode = $invoiceResult['order_code_h'];
+                            } else {
+                                $errors[] = "Invoice: " . ($invoiceResult['message'] ?? 'Gagal generate order code');
+                            }
+                        } catch (\Throwable $e) {
+                            $errors[] = "Invoice: {$e->getMessage()}";
+                        }
+                        // ==================================================================
+                        
+                        // Show result notification
+                        if ($ordertakeSuccess && $invoiceSuccess) {
+                            $title = '✅ Berhasil Dikirim (Dual-Path)';
+                            $body = "SO: {$record->so_number}\n✓ Ordertake: {$orderCodeH}\n✓ Invoice: {$invoiceOrderCode}\nArea: {$forcedAreaCode}";
+                            
                             Notification::make()
-                                ->title('✅ Berhasil Dikirim ke RCM')
-                                ->body("SO: {$record->so_number}\nOrder Code: {$result['order_code_h']}\nArea: {$forcedAreaCode}")
+                                ->title($title)
+                                ->body($body)
                                 ->success()
+                                ->sendToDatabase(Auth::user())
+                                ->send();
+                        } elseif ($ordertakeSuccess) {
+                            $invoiceErrors = array_filter($errors, fn($e) => str_contains($e, 'Invoice'));
+                            $title = '⚠️ Sebagian Berhasil (Ordertake Only)';
+                            $body = "SO: {$record->so_number}\n✓ Ordertake: {$orderCodeH}\n✗ Invoice: Gagal\nError: " . implode(', ', $invoiceErrors);
+                            
+                            Notification::make()
+                                ->title($title)
+                                ->body($body)
+                                ->warning()
+                                ->persistent()
+                                ->sendToDatabase(Auth::user())
+                                ->send();
+                        } elseif ($invoiceSuccess) {
+                            $ordertakeErrors = array_filter($errors, fn($e) => str_contains($e, 'Ordertake'));
+                            $title = '⚠️ Sebagian Berhasil (Invoice Only)';
+                            $body = "SO: {$record->so_number}\n✗ Ordertake: Gagal\n✓ Invoice: {$invoiceOrderCode}\nError: " . implode(', ', $ordertakeErrors);
+                            
+                            Notification::make()
+                                ->title($title)
+                                ->body($body)
+                                ->warning()
+                                ->persistent()
+                                ->sendToDatabase(Auth::user())
                                 ->send();
                         } else {
+                            $title = '❌ Gagal Mengirim (Kedua Path)';
+                            $body = "SO: {$record->so_number}\nError:\n" . implode("\n", $errors);
+                            
                             Notification::make()
-                                ->title('❌ Gagal Mengirim ke RCM')
-                                ->body("SO: {$record->so_number}\nError: {$result['error']}")
+                                ->title($title)
+                                ->body($body)
                                 ->danger()
                                 ->persistent()
+                                ->sendToDatabase(Auth::user())
                                 ->send();
                         }
                     }),
@@ -1913,15 +2273,54 @@ class SoHeadsTable
                             $errors = [];
                             $noAreaErrors = [];
 
+                            // Get all unique retailer codes to batch query payment methods
+                            $retailerCodes = $records->pluck('retailer_code')->unique()->filter()->map(fn($c) => trim($c));
+                            $retailerPaymentMethods = collect();
+                            
+                            if ($retailerCodes->isNotEmpty()) {
+                                try {
+                                    // Query semua retailer sekaligus
+                                    $retailers = \Illuminate\Support\Facades\DB::connection('sqlsrv_tgu')
+                                        ->table('tgu_ms_retailer')
+                                        ->whereIn('code', $retailerCodes->toArray())
+                                        ->select('code', 'sales_attribute')
+                                        ->get();
+                                    
+                                    // Map payment method berdasarkan sales_attribute
+                                    // Format: 0 = Cash, 12 = Credit (terms langsung)
+                                    $retailerPaymentMethods = $retailers->mapWithKeys(function ($r) {
+                                        $attr = strtolower(trim((string) $r->sales_attribute));
+                                        
+                                        // Cash types -> 0
+                                        if (in_array($attr, ['cash', 'tunai', '0', 'cash/ transfer', 'cash/transfer'])) {
+                                            return [trim($r->code) => 0];
+                                        }
+                                        
+                                        // Credit types -> 12 (terms 12 hari)
+                                        if (in_array($attr, ['credit', 'kredit', 'tempo']) || (is_numeric($attr) && (int)$attr > 0)) {
+                                            return [trim($r->code) => 12];
+                                        }
+                                        
+                                        return [trim($r->code) => 0]; // Default Cash
+                                    });
+                                } catch (\Throwable $e) {
+                                    \Illuminate\Support\Facades\Log::warning("Failed to get retailer payment methods: " . $e->getMessage());
+                                }
+                            }
+
                             // Group by area
                             $groupedByArea = $records->groupBy('rec_areacode');
 
                             foreach ($groupedByArea as $areaCode => $soRecords) {
                                 if (empty($areaCode)) {
                                     foreach ($soRecords as $so) {
+                                        $retailerCode = trim($so->retailer_code ?? '');
+                                        $paymentMethod = $retailerPaymentMethods->get($retailerCode); // NULL jika tidak ditemukan
                                         $so->update([
                                             'is_sku_valid' => null,
                                             'available_stock' => null,
+                                            'preferred_unit_bisnis' => 'Heinz', // Auto-set default unit bisnis
+                                            'payment_method' => $paymentMethod, // 0=Cash, 12=Credit dari master toko
                                         ]);
                                         $noAreaErrors[] = $so->so_number;
                                     }
@@ -1961,10 +2360,15 @@ class SoHeadsTable
 
                                     foreach ($soRecords as $so) {
                                         $sku = strtolower(trim($so->principal_stock_keeping_unit ?? ''));
+                                        $retailerCode = trim($so->retailer_code ?? '');
+                                        $paymentMethod = $retailerPaymentMethods->get($retailerCode); // NULL jika tidak ditemukan
+                                        
                                         if (empty($sku)) {
                                             $so->update([
                                                 'is_sku_valid' => null,
                                                 'available_stock' => null,
+                                                'preferred_unit_bisnis' => 'Heinz', // Auto-set default unit bisnis
+                                                'payment_method' => $paymentMethod, // 0=Cash, 12=Credit dari master toko
                                             ]);
                                             continue;
                                         }
@@ -1976,6 +2380,8 @@ class SoHeadsTable
                                         $updates = [
                                             'is_sku_valid' => $isValid,
                                             'available_stock' => $totalStock,
+                                            'preferred_unit_bisnis' => 'Heinz', // Auto-set default unit bisnis
+                                            'payment_method' => $paymentMethod, // 0=Cash, 12=Credit dari master toko
                                         ];
 
                                         if (!$isValid) {
@@ -2027,190 +2433,6 @@ class SoHeadsTable
                                     ->send();
                             }
                         }),
-
-                    // =====================================================
-                    // BULK ACTIONS: SET UNIT BISNIS (dalam dropdown)
-                    // =====================================================
-                    \Filament\Actions\BulkActionGroup::make([
-                        \Filament\Actions\BulkAction::make('set_heinz_project')
-                            ->label('Heinz Project')
-                            ->icon('heroicon-o-building-office')
-                            ->color('success')
-                            ->requiresConfirmation()
-                            ->modalHeading('Set Unit Bisnis ke Heinz Project')
-                            ->modalDescription('SO yang dipilih akan menggunakan stok dari unit bisnis Heinz Project.')
-                            ->action(function (\Illuminate\Support\Collection $records) {
-                                $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => 'Heinz Project']));
-                                \Filament\Notifications\Notification::make()
-                                    ->title('✅ Unit Bisnis Diubah')
-                                    ->body(count($records) . ' SO telah diset ke Heinz Project')
-                                    ->success()
-                                    ->send();
-                            }),
-                        
-                        \Filament\Actions\BulkAction::make('set_heinz')
-                            ->label('Heinz')
-                            ->icon('heroicon-o-building-storefront')
-                            ->color('warning')
-                            ->requiresConfirmation()
-                            ->modalHeading('Set Unit Bisnis ke Heinz')
-                            ->modalDescription('SO yang dipilih akan menggunakan stok dari unit bisnis Heinz.')
-                            ->action(function (\Illuminate\Support\Collection $records) {
-                                $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => 'Heinz']));
-                                \Filament\Notifications\Notification::make()
-                                    ->title('✅ Unit Bisnis Diubah')
-                                    ->body(count($records) . ' SO telah diset ke Heinz')
-                                    ->success()
-                                    ->send();
-                            }),
-
-                        \Filament\Actions\BulkAction::make('set_multi')
-                            ->label('Multi')
-                            ->icon('heroicon-o-squares-2x2')
-                            ->color('primary')
-                            ->requiresConfirmation()
-                            ->modalHeading('Set Unit Bisnis ke Multi')
-                            ->modalDescription('SO yang dipilih akan menggunakan stok dari unit bisnis Multi.')
-                            ->action(function (\Illuminate\Support\Collection $records) {
-                                $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => 'Multi']));
-                                \Filament\Notifications\Notification::make()
-                                    ->title('✅ Unit Bisnis Diubah')
-                                    ->body(count($records) . ' SO telah diset ke Multi')
-                                    ->success()
-                                    ->send();
-                            }),
-
-                        \Filament\Actions\BulkAction::make('set_trading')
-                            ->label('Trading')
-                            ->icon('heroicon-o-arrows-right-left')
-                            ->color('info')
-                            ->requiresConfirmation()
-                            ->modalHeading('Set Unit Bisnis ke Trading')
-                            ->modalDescription('SO yang dipilih akan menggunakan stok dari unit bisnis Trading.')
-                            ->action(function (\Illuminate\Support\Collection $records) {
-                                $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => 'Trading']));
-                                \Filament\Notifications\Notification::make()
-                                    ->title('✅ Unit Bisnis Diubah')
-                                    ->body(count($records) . ' SO telah diset ke Trading')
-                                    ->success()
-                                    ->send();
-                            }),
-
-                        \Filament\Actions\BulkAction::make('set_dai')
-                            ->label('DAI')
-                            ->icon('heroicon-o-fire')
-                            ->color('danger')
-                            ->requiresConfirmation()
-                            ->modalHeading('Set Unit Bisnis ke DAI')
-                            ->modalDescription('SO yang dipilih akan menggunakan stok dari unit bisnis DAI.')
-                            ->action(function (\Illuminate\Support\Collection $records) {
-                                $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => 'DAI']));
-                                \Filament\Notifications\Notification::make()
-                                    ->title('✅ Unit Bisnis Diubah')
-                                    ->body(count($records) . ' SO telah diset ke DAI')
-                                    ->success()
-                                    ->send();
-                            }),
-
-                        \Filament\Actions\BulkAction::make('set_japfa')
-                            ->label('Japfa')
-                            ->icon('heroicon-o-sparkles')
-                            ->color('warning')
-                            ->requiresConfirmation()
-                            ->modalHeading('Set Unit Bisnis ke Japfa')
-                            ->modalDescription('SO yang dipilih akan menggunakan stok dari unit bisnis Japfa.')
-                            ->action(function (\Illuminate\Support\Collection $records) {
-                                $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => 'Japfa']));
-                                \Filament\Notifications\Notification::make()
-                                    ->title('✅ Unit Bisnis Diubah')
-                                    ->body(count($records) . ' SO telah diset ke Japfa')
-                                    ->success()
-                                    ->send();
-                            }),
-
-                        \Filament\Actions\BulkAction::make('set_unilever')
-                            ->label('Unilever')
-                            ->icon('heroicon-o-globe-alt')
-                            ->color('success')
-                            ->requiresConfirmation()
-                            ->modalHeading('Set Unit Bisnis ke Unilever')
-                            ->modalDescription('SO yang dipilih akan menggunakan stok dari unit bisnis Unilever.')
-                            ->action(function (\Illuminate\Support\Collection $records) {
-                                $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => 'Unilever']));
-                                \Filament\Notifications\Notification::make()
-                                    ->title('✅ Unit Bisnis Diubah')
-                                    ->body(count($records) . ' SO telah diset ke Unilever')
-                                    ->success()
-                                    ->send();
-                            }),
-
-                        \Filament\Actions\BulkAction::make('set_gain_yum')
-                            ->label('Gain Yum')
-                            ->icon('heroicon-o-cake')
-                            ->color('info')
-                            ->requiresConfirmation()
-                            ->modalHeading('Set Unit Bisnis ke Gain Yum')
-                            ->modalDescription('SO yang dipilih akan menggunakan stok dari unit bisnis Gain Yum.')
-                            ->action(function (\Illuminate\Support\Collection $records) {
-                                $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => 'Gain Yum']));
-                                \Filament\Notifications\Notification::make()
-                                    ->title('✅ Unit Bisnis Diubah')
-                                    ->body(count($records) . ' SO telah diset ke Gain Yum')
-                                    ->success()
-                                    ->send();
-                            }),
-
-                        \Filament\Actions\BulkAction::make('set_bukamart')
-                            ->label('BukaMart')
-                            ->icon('heroicon-o-shopping-bag')
-                            ->color('primary')
-                            ->requiresConfirmation()
-                            ->modalHeading('Set Unit Bisnis ke BukaMart')
-                            ->modalDescription('SO yang dipilih akan menggunakan stok dari unit bisnis BukaMart.')
-                            ->action(function (\Illuminate\Support\Collection $records) {
-                                $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => 'BukaMart']));
-                                \Filament\Notifications\Notification::make()
-                                    ->title('✅ Unit Bisnis Diubah')
-                                    ->body(count($records) . ' SO telah diset ke BukaMart')
-                                    ->success()
-                                    ->send();
-                            }),
-
-                        \Filament\Actions\BulkAction::make('set_mitra_bukalapak')
-                            ->label('Mitra Bukalapak')
-                            ->icon('heroicon-o-user-group')
-                            ->color('gray')
-                            ->requiresConfirmation()
-                            ->modalHeading('Set Unit Bisnis ke Mitra Bukalapak')
-                            ->modalDescription('SO yang dipilih akan menggunakan stok dari unit bisnis Mitra Bukalapak.')
-                            ->action(function (\Illuminate\Support\Collection $records) {
-                                $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => 'Mitra Bukalapak']));
-                                \Filament\Notifications\Notification::make()
-                                    ->title('✅ Unit Bisnis Diubah')
-                                    ->body(count($records) . ' SO telah diset ke Mitra Bukalapak')
-                                    ->success()
-                                    ->send();
-                            }),
-                        
-                        \Filament\Actions\BulkAction::make('reset_unit_bisnis')
-                            ->label('Reset ke Default')
-                            ->icon('heroicon-o-arrow-path')
-                            ->color('gray')
-                            ->requiresConfirmation()
-                            ->modalHeading('Reset Unit Bisnis')
-                            ->modalDescription('Unit bisnis akan di-reset ke default (null).')
-                            ->action(function (\Illuminate\Support\Collection $records) {
-                                $records->each(fn($record) => $record->update(['preferred_unit_bisnis' => null]));
-                                \Filament\Notifications\Notification::make()
-                                    ->title('🔄 Unit Bisnis Direset')
-                                    ->body(count($records) . ' SO telah dikembalikan ke default')
-                                    ->info()
-                                    ->send();
-                            }),
-                    ])
-                        ->label('📦 Set Unit Bisnis')
-                        ->icon('heroicon-o-building-office-2')
-                        ->color('primary'),
                     
                     \Filament\Actions\BulkAction::make('sendSelected')
                         ->label('Kirim yang dipilih ke RCM')
@@ -2426,12 +2648,22 @@ class SoHeadsTable
                             $service = app(\App\Services\SoSyncService::class);
                             $result = $service->syncMultiple($cleanRecords->pluck('id')->toArray(), $forcedAreaCode);
                             
+                            // ========== DUAL-PATH: Send to Invoice Path ==========
+                            /** @var \App\Services\SoInvoiceService $invoiceService */
+                            $invoiceService = app(\App\Services\SoInvoiceService::class);
+                            // Deduplicate SO numbers (satu SO bisa punya multiple rows/SKU)
+                            $uniqueSoNumbers = $cleanRecords->pluck('so_number')->unique()->values()->toArray();
+                            $invoiceResults = $invoiceService->batchProcessToInvoice($uniqueSoNumbers);
+                            // ====================================================
+                            
                             // Notifikasi hasil detail
                             $successCount = $result['success'] ?? 0;
                             $failedCount = $result['failed'] ?? 0;
                             $headsCreated = $result['heads_created'] ?? 0;
                             $detailsCreated = $result['details_created'] ?? 0;
                             $productsCreated = $result['products_created'] ?? 0;
+                            $invoiceSuccess = count($invoiceResults['success'] ?? []);
+                            $invoiceFailed = count($invoiceResults['failed'] ?? []);
                             
                             if ($failedCount > 0 && !empty($result['errors'])) {
                                 $errorList = collect($result['errors'])->take(3)->map(fn($e) => "• {$e['so_number']}: {$e['error']}")->implode("\n");
@@ -2443,10 +2675,36 @@ class SoHeadsTable
                                     ->send();
                             }
                             
+                            // Notifikasi untuk Invoice yang gagal
+                            if ($invoiceFailed > 0 && !empty($invoiceResults['failed'])) {
+                                $invoiceErrorList = collect($invoiceResults['failed'])->take(3)->map(fn($e) => "• {$e['so_number']}: {$e['error']}")->implode("\n");
+                                \Filament\Notifications\Notification::make()
+                                    ->title('⚠️ Beberapa Invoice Gagal Dibuat')
+                                    ->body("Gagal membuat invoice: {$invoiceFailed}\n\n{$invoiceErrorList}")
+                                    ->warning()
+                                    ->persistent()
+                                    ->send();
+                            }
+                            
+                            // Notifikasi untuk Invoice yang berhasil
+                            if ($invoiceSuccess > 0 && !empty($invoiceResults['success'])) {
+                                $invoiceSuccessList = collect($invoiceResults['success'])
+                                    ->take(5)
+                                    ->map(fn($e) => "• {$e['so_number']} → {$e['order_code_h']}")
+                                    ->implode("\n");
+                                    
+                                \Filament\Notifications\Notification::make()
+                                    ->title('📄 Invoice Berhasil Dibuat')
+                                    ->body("Berhasil membuat {$invoiceSuccess} invoice:\n\n{$invoiceSuccessList}" . ($invoiceSuccess > 5 ? "\n\n...dan " . ($invoiceSuccess - 5) . " invoice lainnya" : ""))
+                                    ->success()
+                                    ->persistent()
+                                    ->send();
+                            }
+                            
                             if ($successCount > 0) {
                                 \Filament\Notifications\Notification::make()
-                                    ->title('✅ Kirim ke RCM Berhasil')
-                                    ->body("HEAD: {$headsCreated} | DETAIL: {$detailsCreated} | PRODUCT: {$productsCreated}\n\nTotal Records Sukses: {$successCount}")
+                                    ->title('✅ Kirim ke RCM Berhasil (Dual-Path)')
+                                    ->body("ORDERTAKE - HEAD: {$headsCreated} | DETAIL: {$detailsCreated} | PRODUCT: {$productsCreated}\nINVOICE - Sukses: {$invoiceSuccess}, Gagal: {$invoiceFailed}\n\nTotal Records Sukses: {$successCount}")
                                     ->success()
                                     ->send();
                             }

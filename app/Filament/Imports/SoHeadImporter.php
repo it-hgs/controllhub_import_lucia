@@ -33,6 +33,15 @@ class SoHeadImporter extends Importer
         return 'database';
     }
 
+    /**
+     * Set CSV delimiter - support both comma and semicolon
+     * Filament akan auto-detect, tapi kita override untuk memastikan
+     */
+    public static function getCsvDelimiters(): array
+    {
+        return [',', ';', "\t"]; // Comma, Semicolon, Tab
+    }
+
     // Queue name dihapus agar pakai 'default' queue
     // Sekarang cukup jalankan: php artisan queue:work
     // public function getJobQueue(): ?string
@@ -148,63 +157,63 @@ class SoHeadImporter extends Importer
 
             ImportColumn::make('order_quantity')
                 ->requiredMapping()
-                ->numeric()
-                ->rules(['nullable', 'integer']),
+                ->rules(['nullable', 'integer'])
+                ->castStateUsing(fn(?string $state): ?int => self::parseNumericValue($state, true)),
 
             ImportColumn::make('order_amt')
                 ->requiredMapping()
-                ->numeric()
-                ->rules(['nullable', 'numeric']),
+                ->rules(['nullable', 'numeric'])
+                ->castStateUsing(fn(?string $state): ?float => self::parseNumericValue($state)),
 
             ImportColumn::make('confirmed_quantity')
                 ->requiredMapping()
-                ->numeric()
-                ->rules(['nullable', 'integer']),
+                ->rules(['nullable', 'integer'])
+                ->castStateUsing(fn(?string $state): ?int => self::parseNumericValue($state, true)),
 
             ImportColumn::make('confirmed_amt')
                 ->requiredMapping()
-                ->numeric()
-                ->rules(['nullable', 'numeric']),
+                ->rules(['nullable', 'numeric'])
+                ->castStateUsing(fn(?string $state): ?float => self::parseNumericValue($state)),
 
             ImportColumn::make('picked_quantity')
                 ->requiredMapping()
-                ->numeric()
-                ->rules(['nullable', 'integer']),
+                ->rules(['nullable', 'integer'])
+                ->castStateUsing(fn(?string $state): ?int => self::parseNumericValue($state, true)),
 
             ImportColumn::make('picked_amt')
                 ->requiredMapping()
-                ->numeric()
-                ->rules(['nullable', 'numeric']),
+                ->rules(['nullable', 'numeric'])
+                ->castStateUsing(fn(?string $state): ?float => self::parseNumericValue($state)),
 
             ImportColumn::make('packed_quantity')
                 ->requiredMapping()
-                ->numeric()
-                ->rules(['nullable', 'integer']),
+                ->rules(['nullable', 'integer'])
+                ->castStateUsing(fn(?string $state): ?int => self::parseNumericValue($state, true)),
 
             ImportColumn::make('packed_amt')
                 ->requiredMapping()
-                ->numeric()
-                ->rules(['nullable', 'numeric']),
+                ->rules(['nullable', 'numeric'])
+                ->castStateUsing(fn(?string $state): ?float => self::parseNumericValue($state)),
 
             ImportColumn::make('delivered_quantity')
                 ->requiredMapping()
-                ->numeric()
-                ->rules(['nullable', 'integer']),
+                ->rules(['nullable', 'integer'])
+                ->castStateUsing(fn(?string $state): ?int => self::parseNumericValue($state, true)),
 
             ImportColumn::make('invoice_amt')
                 ->requiredMapping()
-                ->numeric()
-                ->rules(['nullable', 'numeric']),
+                ->rules(['nullable', 'numeric'])
+                ->castStateUsing(fn(?string $state): ?float => self::parseNumericValue($state)),
 
             ImportColumn::make('sales_before_tax_amt')
                 ->requiredMapping()
-                ->numeric()
-                ->rules(['nullable', 'numeric']),
+                ->rules(['nullable', 'numeric'])
+                ->castStateUsing(fn(?string $state): ?float => self::parseNumericValue($state)),
 
             ImportColumn::make('tax_amt')
                 ->requiredMapping()
-                ->numeric()
-                ->rules(['nullable', 'numeric']),
+                ->rules(['nullable', 'numeric'])
+                ->castStateUsing(fn(?string $state): ?float => self::parseNumericValue($state)),
 
             ImportColumn::make('category')
                 ->requiredMapping()
@@ -212,14 +221,62 @@ class SoHeadImporter extends Importer
 
             ImportColumn::make('invoice_discount')
                 ->requiredMapping()
-                ->numeric()
                 ->rules(['nullable', 'numeric'])
-                ->castStateUsing(fn(?string $state): float => empty($state) ? 0 : (float) $state),
+                ->castStateUsing(fn(?string $state): float => self::parseNumericValue($state) ?? 0),
 
             ImportColumn::make('so_status')
                 ->requiredMapping()
                 ->rules(['nullable', 'max:50']),
         ];
+    }
+
+    /**
+     * Parse numeric value dari format Indonesia/Eropa (koma sebagai desimal)
+     * Contoh: "9900,016003" → 9900.016003
+     *         "138000,0001" → 138000.0001
+     * 
+     * @param string|null $state
+     * @param bool $asInteger Jika true, return sebagai integer
+     * @return float|int|null
+     */
+    protected static function parseNumericValue(?string $state, bool $asInteger = false): float|int|null
+    {
+        if ($state === null || $state === '') {
+            return null;
+        }
+
+        $value = trim($state);
+        
+        // Jika value adalah "0" atau angka tanpa desimal
+        if (is_numeric($value) && strpos($value, ',') === false) {
+            $numericValue = (float) $value;
+            return $asInteger ? (int) $numericValue : $numericValue;
+        }
+        
+        // Jika tidak ada titik tapi ada koma, anggap koma sebagai desimal (format Indonesia/Eropa)
+        if (strpos($value, '.') === false && strpos($value, ',') !== false) {
+            // Ganti koma dengan titik
+            $value = str_replace(',', '.', $value);
+        } 
+        // Jika ada keduanya, mungkin format 1.234.567,89 → hilangkan titik, ganti koma
+        elseif (strpos($value, '.') !== false && strpos($value, ',') !== false) {
+            // Cek posisi terakhir: jika koma di akhir = desimal separator
+            $lastComma = strrpos($value, ',');
+            $lastDot = strrpos($value, '.');
+            
+            if ($lastComma > $lastDot) {
+                // Format: 1.234.567,89 (koma = desimal)
+                $value = str_replace('.', '', $value);
+                $value = str_replace(',', '.', $value);
+            } else {
+                // Format: 1,234,567.89 (titik = desimal)
+                $value = str_replace(',', '', $value);
+            }
+        }
+        
+        $numericValue = (float) $value;
+        
+        return $asInteger ? (int) $numericValue : $numericValue;
     }
 
     /**
@@ -250,12 +307,16 @@ class SoHeadImporter extends Importer
     /**
      * Mutasi data sebelum disimpan:
      * - Set default upload status
+     * - Set default unit bisnis ke Heinz
      * - Check retailer_code ke SQL Server (optional)
      */
     public function mutateRecordData(array $data): array
     {
         // Default upload status
         $data['upload_status'] = 'pending';
+
+        // Default unit bisnis ke Heinz
+        $data['preferred_unit_bisnis'] = 'Heinz';
 
         $userId = $this->options['user_id'] ?? auth()->id();
         $data['user_id'] = $userId;
@@ -269,17 +330,18 @@ class SoHeadImporter extends Importer
             $data['rec_areacode'] = $areaCode;
         }
 
-        // Cek retailer_code ke SQL Server (optional, for future validation)
+        // Cek retailer_code ke SQL Server dan ambil payment_method dari master toko
 
         if (!empty($data['retailer_code'])) {
             try {
-                $exists = DB::connection('sqlsrv_tgu')
-                    ->table('tgu_ms_retailer')
-                    ->where('code', $data['retailer_code'])
-                    ->exists();
+                $retailer = \App\Models\SqlServer\Retailer::where('code', $data['retailer_code'])->first();
 
-                $data['is_retailer_valid'] = $exists;
-                if (!$exists) {
+                if ($retailer) {
+                    $data['is_retailer_valid'] = true;
+                    // Ambil payment method dari master toko (store_type: Cash atau Credit)
+                    $data['payment_method'] = $retailer->store_type ?? 'Cash';
+                } else {
+                    $data['is_retailer_valid'] = false;
                     $data['upload_message'] = "Retailer code {$data['retailer_code']} tidak ditemukan di SQL Server.";
                 }
             } catch (\Throwable $e) {

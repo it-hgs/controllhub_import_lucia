@@ -93,7 +93,7 @@ class Register extends BaseRegister
     {
         $user = parent::handleRegistration($data);
 
-        $user->assignRole('Pegawai');
+        // $user->assignRole('Pegawai');
 
         event(new Registered($user));
 

@@ -17,13 +17,18 @@ class SkuHistoryExporter extends Exporter
     {
         return [
             ExportColumn::make('rec_dateupdate')
-                ->label('Date'),
+                ->label('Date')
+                ->formatStateUsing(fn ($state) => $state ? \Carbon\Carbon::parse($state)->format('d/m/Y') : '-'),
             ExportColumn::make('inv_out_code')
                 ->label('Inv Out Code'),
             ExportColumn::make('BKB_code')
                 ->label('BKB Code'),
+            ExportColumn::make('pl_dispaching_h')
+                ->label('Picking List Code'),
             ExportColumn::make('Dpcth_code_h')
                 ->label('Dispatch Code'),
+            ExportColumn::make('Dpcth_SO')
+                ->label('SO Number'),
             ExportColumn::make('invoice_number')
                 ->label('Invoice Number'),
             ExportColumn::make('distributor_stock_keeping_unit')
@@ -31,24 +36,25 @@ class SkuHistoryExporter extends Exporter
             ExportColumn::make('SKU_description')
                 ->label('Description'),
             ExportColumn::make('unit_quantity')
-                ->label('Qty'),
+                ->label('Qty')
+                ->formatStateUsing(fn ($state) => $state ? number_format($state, 2) : '0'),
             ExportColumn::make('unit')
                 ->label('Unit'),
             ExportColumn::make('unit_price_invoice')
-                ->label('Unit Price (Invoice)')
-                ->formatStateUsing(fn ($state) => number_format($state ?? 0, 2)),
+                ->label('Harga Jual/Unit (Invoice)')
+                ->formatStateUsing(fn ($state) => $state ? number_format($state, 2, '.', '') : '0'),
             ExportColumn::make('harga_beli_pcs')
-                ->label('Harga Beli/Pcs (Master)')
-                ->formatStateUsing(fn ($state) => number_format($state ?? 0, 2)),
+                ->label('Harga Beli/Unit (Master)')
+                ->formatStateUsing(fn ($state) => $state ? number_format($state, 2, '.', '') : '0'),
             ExportColumn::make('net_value')
-                ->label('Net Value (Total Jual)')
-                ->formatStateUsing(fn ($state) => number_format($state ?? 0, 2)),
+                ->label('Total Jual (Invoice)')
+                ->formatStateUsing(fn ($state) => $state ? number_format($state, 2, '.', '') : '0'),
             ExportColumn::make('total_harga_beli')
-                ->label('Total Harga Beli')
-                ->formatStateUsing(fn ($state) => number_format($state ?? 0, 2)),
+                ->label('Total Beli (Master)')
+                ->formatStateUsing(fn ($state) => $state ? number_format($state, 2, '.', '') : '0'),
             ExportColumn::make('margin')
                 ->label('Margin %')
-                ->formatStateUsing(fn ($state) => $state ? number_format($state, 2) . '%' : '-'),
+                ->formatStateUsing(fn ($state) => $state !== null ? number_format($state, 2) : '-'),
         ];
     }
 

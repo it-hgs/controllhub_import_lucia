@@ -1,6 +1,6 @@
 # 📚 DOME System - Dokumentasi Ringkasan
 
-**Last Updated:** 2026-02-02
+**Last Updated:** 2026-02-03
 
 > Dokumen ini merupakan ringkasan dari seluruh dokumentasi DOME System
 
@@ -35,7 +35,7 @@
 │   (Local)   │    │    (RCM)    │    │    (HR)     │
 │ - Staging   │    │ - Master    │    │ - User      │
 │ - Sessions  │    │ - Trans     │    │ - Auth      │
-│ - Queue     │    │ - Stock     │    │             │
+│ - Queue     │    │ - Stock     │    │ - Invoice   │
 └─────────────┘    └─────────────┘    └─────────────┘
 ```
 
@@ -43,7 +43,40 @@
 
 ## 2. MODUL UTAMA
 
-### 2.1 SO Sync Module (Sinkronisasi Sales Order)
+### 2.1 Dual-Path Invoice System (NEW)
+📄 *Detail: [DUAL_PATH_INVOICE_SYSTEM.md](DUAL_PATH_INVOICE_SYSTEM.md)*
+
+**Tujuan:** Proses SO ke dua jalur paralel (Ordertake + Invoice) dengan auto-generate invoice number
+
+**Key Features:**
+- ✅ Dual-path processing (Ordertake ke SQL Server + Invoice ke MySQL)
+- ✅ Auto-generate invoice number (INV-{area}-{YYMMDD}-{seq})
+- ✅ Real-time invoice tracking
+- ✅ Backward compatible dengan sistem RCM existing
+
+**Database:**
+- Local: `so_invoice_h`, `so_invoice_d`
+- Remote: `tgu_tr_ordertake_*` (SQL Server)
+
+**RCM Invoice Sync Analysis:**
+📄 *Analysis Documents:*
+- [INVOICE_TABLES_ANALYSIS.md](INVOICE_TABLES_ANALYSIS.md) - RCM table structure analysis
+- [INVOICE_FIELD_MAPPING_ANALYSIS.md](INVOICE_FIELD_MAPPING_ANALYSIS.md) - Field compatibility (95% score)
+- [VISUAL_FIELD_COMPARISON.md](VISUAL_FIELD_COMPARISON.md) - Visual field comparison tables
+- [INVOICE_DATA_MAPPING_EXAMPLE.md](INVOICE_DATA_MAPPING_EXAMPLE.md) - 🆕 Real data example mapping
+
+**Target RCM Tables:**
+- `tgu_tr_invoice_h_import` (52 fields, 1M+ records) - Header import target
+- `tgu_tr_invoice_d_import` (31 fields, 8M+ records) - Detail import target
+
+**rec_comcode Logic:**
+```php
+// Lookup from ms_cabang based on areacode
+$cabang = MsCabang::where('cab_code', $areacode)->first();
+$rec_comcode = $cabang->cab_desc; // e.g., 'TGU SUNTER 008'
+```
+
+### 2.2 SO Sync Module (Sinkronisasi Sales Order)
 📄 *Detail: [so_sync_documentation.md](so_sync_documentation.md)*
 
 **Tujuan:** Sync Sales Orders dari CSV import ke RCM SQL Server
@@ -63,6 +96,11 @@ CSV Import → DOME (Staging) → Validation → Approval → RCM (3 tables)
 **Perhitungan Harga:**
 - Source: `tgu_ms_product_price.Price_pcs` atau `tgu_ms_product_Business.SKU_Hargajual_pcs`
 - Formula: `(price × qty - discount) + PPN 11%`
+
+**Payment Method:**
+- Source: `tgu_ms_retailer.sales_attribute` → `'0'` (Cash) atau `'1'` (Credit)
+- Validasi 3 lapis: Frontend (disabled), Backend (rules), Auto-reset (Validasi Retailer)
+- 📄 *Detail: [PAYMENT_METHOD_FEATURE.md](PAYMENT_METHOD_FEATURE.md)*
 
 ### 2.2 SO Approval Module
 📄 *Detail: [SO_APPROVAL_WORKFLOW_FINAL.md](SO_APPROVAL_WORKFLOW_FINAL.md)*
@@ -233,7 +271,7 @@ tgu_ms_retailer ──┬── TGU_tr_ordertake_sales_h (retailer_code)
 TGU_tr_ordertake_sales_h ──┬── TGU_tr_ordertake_sales_d (order_code_h)
                            └── TGU_tr_ordertake_prod_d (order_code_h)
 
-so_heads ──── so_approvals (so_head_id)
+so_heads ──── so_invoice_h (so_number) ──── so_invoice_d (so_invoice_h_id)
 ```
 
 ---
@@ -249,11 +287,12 @@ so_heads ──── so_approvals (so_head_id)
 | Credit Limit | ⚠️ | Warning only, tidak blocking |
 | Gantungan | ℹ️ | Info only di level SO |
 
-### 5.2 Validasi SO Approval
+### 5.2 Validasi Invoice Approval (New Path)
 | Validation | Status | Description |
 |------------|--------|-------------|
-| AR/Gantungan | ❌ BLOCKING | Tidak bisa approve jika `inv_statuspay='01'` |
-| Credit Limit | ⚠️ WARNING | Tampilkan urgent flag |
+| SO Valid | ✅ | SO harus sudah tervalidasi |
+| Approval Required | ⚠️ | Butuh approval sebelum generate invoice |
+| Invoice Generation | ✅ | Generate invoice number setelah approved |
 
 ### 5.3 Validasi Kirim ke RCM
 | Validation | Status | Action |
@@ -346,7 +385,7 @@ GROUP BY h.retailer_code, h.business_name
 | Purpose | Location |
 |---------|----------|
 | SO Sync Service | `app/Services/SoSyncService.php` |
-| SO Approval Service | `app/Services/SoApprovalService.php` |
+| SO Invoice Service | `app/Services/SoInvoiceService.php` |
 | Stock Query Service | `app/Services/StockService.php` |
 | SO Import | `app/Filament/Imports/SoHeadImporter.php` |
 | SO Table | `app/Filament/Resources/SoHeads/Tables/SoHeadsTable.php` |
@@ -363,18 +402,24 @@ GROUP BY h.retailer_code, h.business_name
 | | `pending_approval` | Menunggu approval |
 | | `approved` | Disetujui |
 | | `rejected` | Ditolak |
-| `so_approvals.status` | `PENDING` | Menunggu keputusan |
+| `so_invoice_h.approval_status` | `PENDING` | Menunggu approval |
 | | `APPROVED` | Disetujui |
 | | `REJECTED` | Ditolak |
-| | `BLOCKED` | Diblokir karena AR |
+| `so_invoice_h.invoice_status` | `NOT_GENERATED` | Belum generate invoice |
+| | `GENERATED` | Invoice sudah dibuat |
+| `so_invoice_h.sync_status` | `NOT_SYNCED` | Belum sync ke external |
+| | `SYNCED` | Berhasil sync |
+| | `FAILED` | Gagal sync |
 | `inv_statuspay` | `01` | Belum lunas |
 | | `02` | Lunas |
 
 ### 7.4 Format Code
 | Code Type | Format | Example |
 |-----------|--------|---------|
-| SO Header | `{area}-TOr-{YYYYMM}-{XXXX}` | `TGU0011-TOr-202512-0062` |
-| SO Detail | `TransOrder-{area}-{YYMMDD}-{head}-{detail}` | `TransOrder-TGU0011-251215-0062-0000` |
+| SO Header (Ordertake) | `{area}-TOr-{YYYYMM}-{XXXX}` | `TGU0011-TOr-202512-0062` |
+| SO Detail (Ordertake) | `TransOrder-{area}-{YYMMDD}-{head}-{detail}` | `TransOrder-TGU0011-251215-0062-0000` |
+| Order Code H (Invoice Path) | `{area}-TOr-{YYYYMM}-{XXXX}` | `TGU0011-TOr-202602-0001` |
+| Invoice Number (New) | `INV-{area}-{YYYYMMDD}-{XXXX}` | `INV-TGU0011-20260203-0001` |
 | Invoice | `IN/{AREA}/20/{XXXXXX}` | `IN/CRC/20/123456` |
 | Draft Invoice | `DPC-TGU00XX-YYYYMM-XXXX` | `DPC-TGU0002-202512-0123` |
 | Final Invoice | `GRC-TGU00XX-YYYYMMDD-XXXXX` | `GRC-TGU0002-20251215-00456` |
@@ -451,6 +496,7 @@ php artisan reverb:start --host=0.0.0.0 --port=8080
 | 23 | [ordertake_invoice_flow_report.md](ordertake_invoice_flow_report.md) | Report flow ordertake |
 | 24 | [branch-filter-documentation.md](branch-filter-documentation.md) | Dokumentasi filter branch |
 | 25 | [SKU_HISTORY_DOCUMENTATION.md](SKU_HISTORY_DOCUMENTATION.md) | Dokumentasi SKU History |
+| 26 | [PAYMENT_METHOD_FEATURE.md](PAYMENT_METHOD_FEATURE.md) | 🆕 Fitur Payment Method (Cash/Credit) |
 
 ---
 

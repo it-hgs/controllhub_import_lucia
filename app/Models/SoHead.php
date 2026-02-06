@@ -91,8 +91,10 @@ class SoHead extends Model
         // 'stock_bukamart',
         // 'stock_mitra_bukalapak',
         // 'stock_by_unit_bisnis',
-        // 'preferred_unit_bisnis',
         // =====================================================
+        // TETAP AKTIF: preferred_unit_bisnis dibutuhkan untuk sync ke RCM
+        'preferred_unit_bisnis',
+        'payment_method', // Cash atau Credit dari master toko
         'rec_areacode',
         'rec_comcode',
         // Approval columns
