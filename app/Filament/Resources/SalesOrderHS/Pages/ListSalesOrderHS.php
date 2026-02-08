@@ -117,14 +117,12 @@ class ListSalesOrderHS extends ListRecords
             'clean' => Tab::make('✅ Aman Dikirim')
                 ->modifyQueryUsing(function (Builder $query) use ($gantunganRetailers) {
                     return $query->whereHas('header', function ($q) use ($gantunganRetailers) {
-                        $q->where('has_gantungan', false)
-                            ->where('is_stock_sufficient', true)
+                        $q->where('is_stock_sufficient', true)
                             ->where('is_business_name_valid', true)
                             ->where('is_retailer_valid', true)
                             ->where('is_sku_valid', true)
                             ->whereNotNull('rec_areacode')
-                            ->where('vendor_status', 'Closed')
-                            ->whereDoesntHave('details', fn ($dq) => $dq->where('unit_quantity', '<=', 0));
+                            ->where('vendor_status', 'Closed');
                         
                         if (!empty($gantunganRetailers)) {
                             $q->whereNotIn('retailer_code', $gantunganRetailers);
@@ -132,14 +130,12 @@ class ListSalesOrderHS extends ListRecords
                     });
                 })
                 ->badge(VendorSalesOrderH::where('user_id', $userId)
-                    ->where('has_gantungan', false)
                     ->where('is_stock_sufficient', true)
                     ->where('is_business_name_valid', true)
                     ->where('is_retailer_valid', true)
                     ->where('is_sku_valid', true)
                     ->whereNotNull('rec_areacode')
                     ->where('vendor_status', 'Closed')
-                    ->whereDoesntHave('details', fn ($q) => $q->where('unit_quantity', '<=', 0))
                     ->when(!empty($gantunganRetailers), fn ($q) => $q->whereNotIn('retailer_code', $gantunganRetailers))
                     ->count())
                 ->badgeColor('success')
@@ -189,6 +185,19 @@ class ListSalesOrderHS extends ListRecords
                     ->count())
                 ->badgeColor('warning')
                 ->icon('heroicon-o-archive-box-x-mark'),
+            
+            'duplicate_sku' => Tab::make('🔶 SKU Duplicate')
+                ->modifyQueryUsing(function (Builder $query) use ($userId) {
+                    return $query->whereIn('vendor_sales_order_h_id', VendorSalesOrderD::query()
+                        ->whereHas('header', fn ($q) => $q->where('user_id', $userId))
+                        ->where('is_duplicate_sku_by_name', true)
+                        ->select('vendor_sales_order_h_id'));
+                })
+                ->badge(VendorSalesOrderH::where('user_id', $userId)
+                    ->where('has_duplicate_sku_by_name', true)
+                    ->count())
+                ->badgeColor('warning')
+                ->icon('heroicon-o-document-duplicate'),
             
             'qty_zero' => Tab::make('⚠️ Qty 0')
                 ->modifyQueryUsing(function (Builder $query) use ($userId) {

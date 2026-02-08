@@ -19,7 +19,10 @@ use Filament\Actions\ImportAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Placeholder;
 use Filament\Notifications\Notification;
+use Filament\Actions\Action as TableAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\SelectColumn;
 use Filament\Tables\Columns\Summarizers\Count;
@@ -34,6 +37,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
@@ -106,6 +110,12 @@ class SalesOrderHSTable
                             $issues[] = '⚠️ Stock tidak cukup';
                         }
                         
+                        // Check duplicate SKU by product name
+                        if ($header->has_duplicate_sku_by_name) {
+                            $dupCount = $header->duplicate_sku_count ?? 0;
+                            $issues[] = '🔶 ' . $dupCount . ' SKU duplicate (nama produk sama)';
+                        }
+                        
                         // Check duplicate
                         if ($header->is_duplicate) {
                             $issues[] = '⚠️ SO duplikat';
@@ -138,7 +148,14 @@ class SalesOrderHSTable
                         
                         // If no issues, show success
                         if (empty($issues)) {
-                            if ($header->is_retailer_valid === true && $header->is_sku_valid === true && $header->is_stock_sufficient === true) {
+                            // Check semua kriteria "Aman Dikirim" (kecuali qty 0)
+                            if ($header->is_retailer_valid === true 
+                                && $header->is_sku_valid === true 
+                                && $header->is_stock_sufficient === true
+                                && $header->is_business_name_valid === true
+                                && $header->rec_areacode !== null
+                                && $header->vendor_status === 'Closed'
+                            ) {
                                 return '✅ Semua validasi OK';
                             }
                             // Belum divalidasi
@@ -157,8 +174,125 @@ class SalesOrderHSTable
                     ->searchable()
                     ->sortable()
                     ->copyable()
-                    ->color(fn ($record) => $record->is_sku_valid === false ? 'danger' : null)
-                    ->tooltip(fn ($record) => $record->is_sku_valid === false ? 'SKU tidak ditemukan di master produk (ProductBusiness)' : null),
+                    ->color(function ($record) {
+                        if ($record->is_sku_valid === false) return 'danger';
+                        if ($record->is_duplicate_sku_by_name) return 'warning';
+                        return null;
+                    })
+                    ->tooltip(function ($record) {
+                        if ($record->is_sku_valid === false) {
+                            return 'SKU tidak ditemukan di master produk (ProductBusiness)';
+                        }
+                        if ($record->is_duplicate_sku_by_name) {
+                            $correctSku = $record->suggested_correct_sku;
+                            $productName = $record->product_name_from_master;
+                            return "⚠️ SKU Duplicate!\nProduk: {$productName}\nSKU yang disarankan: {$correctSku}\n\n👉 Klik SKU untuk perbaiki";
+                        }
+                        return null;
+                    })
+                    ->badge(fn ($record) => $record->is_duplicate_sku_by_name)
+                    ->action(
+                        TableAction::make('editSku')
+                            ->icon('heroicon-o-pencil-square')
+                            ->color('warning')
+                            ->form(function ($record) {
+                                return [
+                                    Section::make()
+                                        ->schema([
+                                            Placeholder::make('current_info')
+                                                ->label('Info Duplikasi')
+                                                ->content(fn () => "⚠️ Produk: **{$record->product_name_from_master}**\n\nDitemukan multiple SKU untuk produk yang sama dalam SO ini."),
+                                            
+                                            TextInput::make('current_sku')
+                                                ->label('SKU Sekarang')
+                                                ->default($record->stock_keeping_unit)
+                                                ->disabled()
+                                                ->dehydrated(false),
+                                            
+                                            Select::make('new_sku')
+                                                ->label('Ubah ke SKU')
+                                                ->options(function () use ($record) {
+                                                    $options = [];
+                                                    
+                                                    // Suggest correct SKU
+                                                    if ($record->suggested_correct_sku) {
+                                                        $options[$record->suggested_correct_sku] = $record->suggested_correct_sku . ' (Disarankan)';
+                                                    }
+                                                    
+                                                    // Add current SKU as option
+                                                    $options[$record->stock_keeping_unit] = $record->stock_keeping_unit . ' (Saat ini)';
+                                                    
+                                                    // Find other SKUs with same product name in this SO
+                                                    $otherSkus = VendorSalesOrderD::where('vendor_sales_order_h_id', $record->vendor_sales_order_h_id)
+                                                        ->where('product_name_from_master', $record->product_name_from_master)
+                                                        ->where('id', '!=', $record->id)
+                                                        ->pluck('stock_keeping_unit', 'stock_keeping_unit')
+                                                        ->toArray();
+                                                    
+                                                    $options = array_merge($options, $otherSkus);
+                                                    
+                                                    return $options;
+                                                })
+                                                ->searchable()
+                                                ->required()
+                                                ->default($record->suggested_correct_sku ?? $record->stock_keeping_unit)
+                                                ->helperText('Pilih SKU yang benar atau ketik manual SKU baru'),
+                                            
+                                            Placeholder::make('note')
+                                                ->label('Catatan')
+                                                ->content('Setelah SKU diubah, sistem akan re-validasi stock untuk SKU yang baru.'),
+                                        ]),
+                                ];
+                            })
+                            ->action(function ($data, $record) {
+                                $oldSku = $record->stock_keeping_unit;
+                                $newSku = $data['new_sku'];
+                                
+                                if ($oldSku === $newSku) {
+                                    Notification::make()
+                                        ->title('Tidak ada perubahan')
+                                        ->body('SKU baru sama dengan SKU sebelumnya')
+                                        ->warning()
+                                        ->send();
+                                    return;
+                                }
+                                
+                                // Update SKU
+                                $record->update([
+                                    'stock_keeping_unit' => $newSku,
+                                ]);
+                                
+                                // Re-validate untuk check stock dengan SKU baru
+                                $header = $record->header;
+                                if ($header) {
+                                    $service = new VendorSoValidationService();
+                                    $service->validateDuplicateSku($header);
+                                    
+                                    // Revalidate stock if area is set
+                                    if ($header->rec_areacode) {
+                                        $service->validateSingle($header);
+                                    }
+                                }
+                                
+                                Notification::make()
+                                    ->title('SKU Berhasil Diubah')
+                                    ->body("SKU diubah dari {$oldSku} → {$newSku}")
+                                    ->success()
+                                    ->duration(5000)
+                                    ->send();
+                                
+                                Log::info("Manual SKU correction", [
+                                    'detail_id' => $record->id,
+                                    'old_sku' => $oldSku,
+                                    'new_sku' => $newSku,
+                                    'product' => $record->product_name_from_master,
+                                    'user_id' => Auth::id(),
+                                ]);
+                            })
+                            ->modalHeading('Edit SKU Duplicate')
+                            ->modalWidth('lg')
+                            ->hidden(fn ($record) => ! $record->is_duplicate_sku_by_name)
+                    ),
 
                 TextColumn::make('description')
                     ->label('Nama Produk')
@@ -237,10 +371,9 @@ class SalesOrderHSTable
 
                 TextColumn::make('line_net_value')
                     ->label('Net Value')
-                    ->numeric(0)
+                    ->money('IDR')
                     ->sortable()
-                    ->prefix('Rp ')
-                    ->summarize(Sum::make()->numeric(0)),
+                    ->summarize(Sum::make()->money('IDR')),
 
                 TextColumn::make('vendor_status')
                     ->label('Status Vendor')
@@ -340,6 +473,30 @@ class SalesOrderHSTable
                         1 => 'Cukup',
                         0 => 'Kurang',
                     ]),
+                
+                SelectFilter::make('is_duplicate_sku_by_name')
+                    ->label('SKU Duplicate')
+                    ->options([
+                        1 => '🔶 Ada Duplicate',
+                        0 => '✅ Tidak Duplicate',
+                    ])
+                    ->query(function ($query, $state) {
+                        if ($state['value'] === '1') {
+                            return $query->where('is_duplicate_sku_by_name', true);
+                        } elseif ($state['value'] === '0') {
+                            return $query->where('is_duplicate_sku_by_name', false);
+                        }
+                        return $query;
+                    }),
+                
+                // SelectFilter::make('vendor_status')
+                //     ->label('Status Vendor')
+                //     ->options([
+                //         'Closed' => 'Closed',
+                //         'Rejected' => 'Rejected',
+                //         'Draft' => 'Draft',
+                //         'Credit Check' => 'Credit Check',
+                //     ]),
             ])
             ->headerActions([
                 Action::make('importHeaderDetail')
@@ -460,7 +617,40 @@ class SalesOrderHSTable
                     ->label('Import Header CSV')
                     ->importer(VendorSalesOrderHImporter::class)
                     ->icon('heroicon-o-arrow-up-tray')
-                    ->color('primary'),
+                    ->color('primary')
+                    ->before(function (ImportAction $action, $data) {
+                        // Validate CSV file for trailing empty columns
+                        $file = $data['file'] ?? null;
+                        
+                        if ($file && method_exists($file, 'getRealPath')) {
+                            $filePath = $file->getRealPath();
+                            
+                            if (file_exists($filePath)) {
+                                // Read first line (header)
+                                $handle = fopen($filePath, 'r');
+                                $header = fgets($handle);
+                                fclose($handle);
+                                
+                                if ($header) {
+                                    // Count trailing commas
+                                    $trimmed = rtrim($header);
+                                    $trailingCommas = strlen($header) - strlen(rtrim($header, ",\n\r"));
+                                    
+                                    if ($trailingCommas > 1) {
+                                        Notification::make()
+                                            ->title('❌ Format CSV Tidak Valid')
+                                            ->body("File CSV memiliki {$trailingCommas} kolom kosong di akhir header. Maksimal 1 kolom kosong diperbolehkan.\n\nSolusi:\n1. Buka CSV di text editor (Notepad++)\n2. Hapus koma ekstra di akhir baris header\n3. Atau gunakan script clean-csv.php untuk membersihkan file")
+                                            ->danger()
+                                            ->persistent()
+                                            ->duration(15000)
+                                            ->send();
+                                        
+                                        $action->halt();
+                                    }
+                                }
+                            }
+                        }
+                    }),
 
                 Action::make('validateAll')
                     ->label('Validasi Lengkap')

@@ -20,7 +20,7 @@
             <a href="#steps" class="block p-4 bg-white dark:bg-gray-800 rounded-lg shadow hover:shadow-md transition border border-gray-200 dark:border-gray-700">
                 <x-heroicon-o-list-bullet class="w-6 h-6 text-primary-600 mb-2" />
                 <div class="font-medium">Langkah-langkah</div>
-                <div class="text-sm text-gray-500">8 tahap proses</div>
+                <div class="text-sm text-gray-500">6 tahap proses</div>
             </a>
             <a href="#faq" class="block p-4 bg-white dark:bg-gray-800 rounded-lg shadow hover:shadow-md transition border border-gray-200 dark:border-gray-700">
                 <x-heroicon-o-question-mark-circle class="w-6 h-6 text-warning-600 mb-2" />
@@ -112,15 +112,15 @@
                             <x-heroicon-o-arrow-up-tray class="w-8 h-8 text-primary-600" />
                         </div>
                         <div class="text-xs mt-2 text-center font-medium">Import CSV</div>
-                        <div class="text-xs text-gray-500">Vendor</div>
+                        <div class="text-xs text-gray-500">H + D</div>
                     </div>
                     
                     <x-heroicon-o-arrow-right class="w-6 h-6 text-gray-400 flex-shrink-0" />
                     
                     {{-- Step 2: Validate --}}
                     <div class="flex flex-col items-center">
-                        <div class="w-20 h-20 rounded-lg bg-warning-100 dark:bg-warning-900 flex items-center justify-center">
-                            <x-heroicon-o-shield-check class="w-8 h-8 text-warning-600" />
+                        <div class="w-20 h-20 rounded-lg bg-info-100 dark:bg-info-900 flex items-center justify-center">
+                            <x-heroicon-o-shield-check class="w-8 h-8 text-info-600" />
                         </div>
                         <div class="text-xs mt-2 text-center font-medium">Validasi</div>
                         <div class="text-xs text-gray-500">Otomatis</div>
@@ -128,35 +128,35 @@
                     
                     <x-heroicon-o-arrow-right class="w-6 h-6 text-gray-400 flex-shrink-0" />
                     
-                    {{-- Step 3: Generate --}}
-                    <div class="flex flex-col items-center">
-                        <div class="w-20 h-20 rounded-lg bg-success-100 dark:bg-success-900 flex items-center justify-center">
-                            <x-heroicon-o-document-plus class="w-8 h-8 text-success-600" />
-                        </div>
-                        <div class="text-xs mt-2 text-center font-medium">Generate</div>
-                        <div class="text-xs text-gray-500">Staging</div>
-                    </div>
-                    
-                    <x-heroicon-o-arrow-right class="w-6 h-6 text-gray-400 flex-shrink-0" />
-                    
-                    {{-- Step 4: Sync --}}
-                    <div class="flex flex-col items-center">
-                        <div class="w-20 h-20 rounded-lg bg-info-100 dark:bg-info-900 flex items-center justify-center">
-                            <x-heroicon-o-arrows-right-left class="w-8 h-8 text-info-600" />
-                        </div>
-                        <div class="text-xs mt-2 text-center font-medium">Sync</div>
-                        <div class="text-xs text-gray-500">Compare</div>
-                    </div>
-                    
-                    <x-heroicon-o-arrow-right class="w-6 h-6 text-gray-400 flex-shrink-0" />
-                    
-                    {{-- Step 5: Approve --}}
+                    {{-- Step 3: Review --}}
                     <div class="flex flex-col items-center">
                         <div class="w-20 h-20 rounded-lg bg-warning-100 dark:bg-warning-900 flex items-center justify-center">
-                            <x-heroicon-o-check-badge class="w-8 h-8 text-warning-600" />
+                            <x-heroicon-o-exclamation-triangle class="w-8 h-8 text-warning-600" />
                         </div>
-                        <div class="text-xs mt-2 text-center font-medium">Approve</div>
-                        <div class="text-xs text-gray-500">Review</div>
+                        <div class="text-xs mt-2 text-center font-medium">Review</div>
+                        <div class="text-xs text-gray-500">Perbaiki</div>
+                    </div>
+                    
+                    <x-heroicon-o-arrow-right class="w-6 h-6 text-gray-400 flex-shrink-0" />
+                    
+                    {{-- Step 4: Draft --}}
+                    <div class="flex flex-col items-center">
+                        <div class="w-20 h-20 rounded-lg bg-success-100 dark:bg-success-900 flex items-center justify-center">
+                            <x-heroicon-o-clipboard-document-check class="w-8 h-8 text-success-600" />
+                        </div>
+                        <div class="text-xs mt-2 text-center font-medium">Pilih SO</div>
+                        <div class="text-xs text-gray-500">Draft</div>
+                    </div>
+                    
+                    <x-heroicon-o-arrow-right class="w-6 h-6 text-gray-400 flex-shrink-0" />
+                    
+                    {{-- Step 5: Lock --}}
+                    <div class="flex flex-col items-center">
+                        <div class="w-20 h-20 rounded-lg bg-orange-100 dark:bg-orange-900 flex items-center justify-center">
+                            <x-heroicon-o-lock-closed class="w-8 h-8 text-orange-600" />
+                        </div>
+                        <div class="text-xs mt-2 text-center font-medium">Verifikasi</div>
+                        <div class="text-xs text-gray-500">& Lock</div>
                     </div>
                     
                     <x-heroicon-o-arrow-right class="w-6 h-6 text-gray-400 flex-shrink-0" />
@@ -184,49 +184,49 @@
 
             <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div class="flex items-center gap-2">
-                    <x-filament::badge color="gray">draft</x-filament::badge>
-                    <span class="text-sm text-gray-600 dark:text-gray-400">Baru dibuat</span>
+                    <x-filament::badge color="gray">pending</x-filament::badge>
+                    <span class="text-sm text-gray-600 dark:text-gray-400">Belum diproses</span>
                 </div>
                 <div class="flex items-center gap-2">
-                    <x-filament::badge color="info">ready</x-filament::badge>
-                    <span class="text-sm text-gray-600 dark:text-gray-400">Sudah sync</span>
+                    <x-filament::badge color="info">draft ready</x-filament::badge>
+                    <span class="text-sm text-gray-600 dark:text-gray-400">Di Invoice Ready</span>
                 </div>
                 <div class="flex items-center gap-2">
-                    <x-filament::badge color="warning">approved</x-filament::badge>
-                    <span class="text-sm text-gray-600 dark:text-gray-400">Siap kirim</span>
+                    <x-filament::badge color="warning">locked</x-filament::badge>
+                    <span class="text-sm text-gray-600 dark:text-gray-400">Sudah di-lock</span>
                 </div>
                 <div class="flex items-center gap-2">
                     <x-filament::badge color="success">sent</x-filament::badge>
-                    <span class="text-sm text-gray-600 dark:text-gray-400">Terkirim</span>
+                    <span class="text-sm text-gray-600 dark:text-gray-400">Terkirim RCM</span>
                 </div>
             </div>
 
             <div class="mt-4 pt-4 border-t dark:border-gray-700">
-                <h4 class="font-medium mb-3">Tab Filter Penting:</h4>
+                <h4 class="font-medium mb-3">Tab Filter Validasi:</h4>
                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                     <div class="flex items-center gap-2 text-sm">
                         <span class="text-green-600">✅</span>
                         <strong>Aman Dikirim</strong> - Data valid, siap proses
                     </div>
                     <div class="flex items-center gap-2 text-sm">
-                        <span class="text-red-600">⚠️</span>
-                        <strong>Ada Gantungan</strong> - Toko punya hutang
-                    </div>
-                    <div class="flex items-center gap-2 text-sm">
                         <span class="text-red-600">❌</span>
-                        <strong>Toko Tidak Ada</strong> - Kode toko tidak valid
-                    </div>
-                    <div class="flex items-center gap-2 text-sm">
-                        <span class="text-red-600">❌</span>
-                        <strong>SKU Tidak Ada</strong> - SKU tidak ditemukan
+                        <strong>Kode SKU Salah</strong> - SKU tidak ada di master
                     </div>
                     <div class="flex items-center gap-2 text-sm">
                         <span class="text-yellow-600">📦</span>
                         <strong>Stock Kurang</strong> - Stok tidak cukup
                     </div>
                     <div class="flex items-center gap-2 text-sm">
-                        <span class="text-yellow-600">⚠️</span>
-                        <strong>Qty 0</strong> - Ada item qty kosong
+                        <span class="text-red-600">❌</span>
+                        <strong>Toko Tidak Ada</strong> - Kode toko tidak valid
+                    </div>
+                    <div class="flex items-center gap-2 text-sm">
+                        <span class="text-red-600">⚠️</span>
+                        <strong>SO Double</strong> - SO sudah pernah diimport
+                    </div>
+                    <div class="flex items-center gap-2 text-sm">
+                        <span class="text-orange-600">💰</span>
+                        <strong>Ada Gantungan</strong> - Toko punya hutang
                     </div>
                 </div>
             </div>

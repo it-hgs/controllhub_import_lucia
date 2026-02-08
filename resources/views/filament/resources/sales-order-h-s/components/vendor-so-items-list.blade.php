@@ -103,28 +103,28 @@
                                 </span>
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm text-right text-gray-900 dark:text-gray-100">
-                                Rp {{ number_format($detail->unit_price, 2, ',', '.') }}
+                                Rp {{ number_format($detail->unit_price, 0, ',', '.') }}
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm text-right text-gray-900 dark:text-gray-100">
-                                Rp {{ number_format($detail->gross_value, 2, ',', '.') }}
+                                Rp {{ number_format($detail->gross_value, 0, ',', '.') }}
                             </td>
                             @php
                                 $breakdown = $detail->calculateDiscountBreakdown();
                             @endphp
                             <td class="px-4 py-3 whitespace-nowrap text-sm text-right text-blue-600 dark:text-blue-400">
-                                Rp {{ number_format($breakdown['ppn_value'], 2, ',', '.') }}
+                                Rp {{ number_format($breakdown['ppn_value'], 0, ',', '.') }}
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm text-right font-semibold text-gray-900 dark:text-gray-100">
-                                Rp {{ number_format($breakdown['total_with_ppn'], 2, ',', '.') }}
+                                Rp {{ number_format($breakdown['total_with_ppn'], 0, ',', '.') }}
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm text-right text-orange-600 dark:text-orange-400">
-                                Rp {{ number_format($breakdown['discount_value'], 2, ',', '.') }}
+                                Rp {{ number_format($breakdown['discount_value'], 0, ',', '.') }}
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm text-right text-orange-500 dark:text-orange-400 font-medium">
                                 {{ number_format($breakdown['discount_percentage'], 2) }}%
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap text-sm text-right font-semibold text-green-600 dark:text-green-400">
-                                Rp {{ number_format($detail->line_net_value, 2, ',', '.') }}
+                                Rp {{ number_format($detail->line_net_value, 0, ',', '.') }}
                             </td>
                             <td class="px-4 py-3 whitespace-nowrap text-center">
                                 @if ($detail->is_sku_valid === true)
@@ -159,7 +159,7 @@
                             Totals:
                         </td>
                         <td class="px-4 py-3 text-right text-sm font-bold text-gray-900 dark:text-gray-100">
-                            Rp {{ number_format($details->sum('gross_value'), 2, ',', '.') }}
+                            Rp {{ number_format($details->sum('gross_value'), 0, ',', '.') }}
                         </td>
                         @php
                             $totalPPN = 0;
@@ -173,19 +173,19 @@
                             }
                         @endphp
                         <td class="px-4 py-3 text-right text-sm font-bold text-blue-600 dark:text-blue-400">
-                            Rp {{ number_format($totalPPN, 2, ',', '.') }}
+                            Rp {{ number_format($totalPPN, 0, ',', '.') }}
                         </td>
                         <td class="px-4 py-3 text-right text-sm font-bold text-gray-900 dark:text-gray-100">
-                            Rp {{ number_format($totalWithPPN, 2, ',', '.') }}
+                            Rp {{ number_format($totalWithPPN, 0, ',', '.') }}
                         </td>
                         <td class="px-4 py-3 text-right text-sm font-bold text-orange-600 dark:text-orange-400">
-                            Rp {{ number_format($totalDiscount, 2, ',', '.') }}
+                            Rp {{ number_format($totalDiscount, 0, ',', '.') }}
                         </td>
                         <td class="px-4 py-3 text-right text-sm font-medium text-gray-600 dark:text-gray-400">
                             {{ $totalWithPPN > 0 ? number_format(($totalDiscount / $totalWithPPN) * 100, 2) : 0 }}%
                         </td>
                         <td class="px-4 py-3 text-right text-sm font-bold text-green-600 dark:text-green-400">
-                            Rp {{ number_format($details->sum('line_net_value'), 2, ',', '.') }}
+                            Rp {{ number_format($details->sum('line_net_value'), 0, ',', '.') }}
                         </td>
                         <td></td>
                     </tr>

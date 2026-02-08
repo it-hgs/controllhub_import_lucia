@@ -22,7 +22,7 @@ class SalesOrderHResource extends Resource
 {
     protected static ?string $model = VendorSalesOrderH::class;
 
-    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedShoppingCart;
     
     protected static ?string $navigationLabel = 'Vendor SO Head';
     

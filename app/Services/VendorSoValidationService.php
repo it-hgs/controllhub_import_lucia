@@ -51,6 +51,11 @@ class VendorSoValidationService
                 $errors = array_merge($errors, $stockResult['errors']);
             }
         }
+        
+        // 4. Validate Duplicate SKU by Product Name
+        $duplicateSkuResult = $this->validateDuplicateSku($so);
+        $updates = array_merge($updates, $duplicateSkuResult['updates']);
+        // Note: Duplicate SKU is warning, not error - tidak block generate invoice
 
         // Set validation timestamp
         $updates['validated_at'] = now();
@@ -396,6 +401,121 @@ class VendorSoValidationService
         }
 
         return ['updates' => $updates, 'errors' => $errors];
+    }
+
+    /**
+     * Validate Duplicate SKU by Product Name
+     * 
+     * Deteksi jika ada multiple SKU dengan nama produk yang sama dalam satu SO.
+     * Contoh:
+     * - SKU 100234 → "INDOMIE GORENG" (SKU lama dari vendor)
+     * - SKU 100999 → "INDOMIE GORENG" (SKU baru di master)
+     * 
+     * Sistem akan flag bahwa ada potential duplicate dan sarankan SKU yang benar.
+     */
+    public function validateDuplicateSku(VendorSalesOrderH $so): array
+    {
+        $updates = [];
+        $duplicates = [];
+        
+        try {
+            // Get all details for this SO
+            $details = VendorSalesOrderD::where('vendor_sales_order_h_id', $so->id)->get();
+            
+            if ($details->isEmpty()) {
+                return [
+                    'updates' => [
+                        'has_duplicate_sku_by_name' => false,
+                        'duplicate_sku_count' => 0,
+                        'duplicate_sku_details' => null,
+                    ]
+                ];
+            }
+            
+            // Build map: SKU => Product Name dari master ProductBusiness
+            $skuToProductMap = [];
+            $productNameToSkus = [];
+            
+            foreach ($details as $detail) {
+                $sku = $detail->stock_keeping_unit;
+                $cacheKey = "product_name_sku_" . md5($sku);
+                
+                // Get product name from master dengan cache
+                $productName = Cache::remember($cacheKey, self::CACHE_TTL, function () use ($sku) {
+                    try {
+                        $product = \App\Models\SqlServer\ProductBusiness::where('SKU_Business', $sku)->first();
+                        return $product ? trim($product->SKU_description) : null;
+                    } catch (\Throwable $e) {
+                        Log::warning("Failed to lookup product for SKU: {$sku}", ['error' => $e->getMessage()]);
+                        return null;
+                    }
+                });
+                
+                // Store product name in detail for later reference
+                $detail->update(['product_name_from_master' => $productName]);
+                
+                if ($productName) {
+                    $skuToProductMap[$sku] = $productName;
+                    
+                    // Group SKUs by product name
+                    if (!isset($productNameToSkus[$productName])) {
+                        $productNameToSkus[$productName] = [];
+                    }
+                    $productNameToSkus[$productName][] = [
+                        'sku' => $sku,
+                        'detail_id' => $detail->id,
+                        'qty' => $detail->unit_quantity,
+                    ];
+                }
+            }
+            
+            // Detect duplicates: product name yang punya > 1 SKU
+            foreach ($productNameToSkus as $productName => $skus) {
+                if (count($skus) > 1) {
+                    // Ada duplicate! Multiple SKU untuk produk yang sama
+                    
+                    // Tentukan SKU mana yang "benar" (ambil yang paling banyak dipakai atau yang pertama)
+                    $mostUsedSku = collect($skus)->sortByDesc('qty')->first();
+                    $suggestedSku = $mostUsedSku['sku'];
+                    
+                    // Flag semua SKU lain sebagai duplicate
+                    foreach ($skus as $skuInfo) {
+                        $duplicates[] = [
+                            'sku' => $skuInfo['sku'],
+                            'product_name' => $productName,
+                            'suggested_correct_sku' => $suggestedSku,
+                            'qty' => $skuInfo['qty'],
+                            'is_suggested' => $skuInfo['sku'] === $suggestedSku,
+                        ];
+                        
+                        // Update detail record
+                        if ($skuInfo['sku'] !== $suggestedSku) {
+                            VendorSalesOrderD::where('id', $skuInfo['detail_id'])->update([
+                                'is_duplicate_sku_by_name' => true,
+                                'suggested_correct_sku' => $suggestedSku,
+                            ]);
+                        }
+                    }
+                }
+            }
+            
+            // Update header
+            $updates['has_duplicate_sku_by_name'] = !empty($duplicates);
+            $updates['duplicate_sku_count'] = count($duplicates);
+            $updates['duplicate_sku_details'] = !empty($duplicates) ? json_encode($duplicates) : null;
+            
+        } catch (\Throwable $e) {
+            Log::error("Failed to validate duplicate SKU for SO: {$so->sales_order_number}", [
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString()
+            ]);
+            
+            $updates['has_duplicate_sku_by_name'] = false;
+            $updates['duplicate_sku_count'] = 0;
+            $updates['duplicate_sku_details'] = null;
+        }
+        
+        return ['updates' => $updates];
     }
 
     /**

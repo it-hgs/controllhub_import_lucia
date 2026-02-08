@@ -21,7 +21,7 @@ class InvoiceReadyDResource extends Resource
 {
     protected static ?string $model = InvoiceReadyD::class;
 
-    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedQueueList;
     
     protected static ?string $navigationLabel = 'Invoice Ready Detail';
     

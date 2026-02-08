@@ -212,9 +212,8 @@ class SalesOrderHInfolist
                         
                         TextEntry::make('invoice_discount')
                             ->label('Diskon Invoice')
-                            ->numeric(2)
-                            ->prefix('Rp ')
-                            ->placeholder('0'),
+                            ->money('IDR')
+                            ->placeholder('Rp 0'),
                         
                         TextEntry::make('line_count')
                             ->label('Jumlah Lines')
@@ -225,8 +224,7 @@ class SalesOrderHInfolist
                         
                         TextEntry::make('net_value')
                             ->label('Total Net Value')
-                            ->numeric(0)
-                            ->prefix('Rp ')
+                            ->money('IDR')
                             ->weight(FontWeight::Bold)
                             ->color('success')
                             ->icon('heroicon-o-currency-dollar'),

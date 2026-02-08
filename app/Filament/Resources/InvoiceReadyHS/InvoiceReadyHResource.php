@@ -21,7 +21,7 @@ class InvoiceReadyHResource extends Resource
 {
     protected static ?string $model = InvoiceReadyH::class;
 
-    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedClipboardDocumentCheck;
     
     protected static ?string $navigationLabel = 'Invoice Ready Head';
     

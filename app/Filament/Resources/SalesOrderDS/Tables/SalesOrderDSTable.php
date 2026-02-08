@@ -162,7 +162,40 @@ class SalesOrderDSTable
                     ->label('Import Detail CSV')
                     ->importer(VendorSalesOrderDImporter::class)
                     ->icon('heroicon-o-arrow-up-tray')
-                    ->color('primary'),
+                    ->color('primary')
+                    ->before(function (ImportAction $action, $data) {
+                        // Validate CSV file for trailing empty columns
+                        $file = $data['file'] ?? null;
+                        
+                        if ($file && method_exists($file, 'getRealPath')) {
+                            $filePath = $file->getRealPath();
+                            
+                            if (file_exists($filePath)) {
+                                // Read first line (header)
+                                $handle = fopen($filePath, 'r');
+                                $header = fgets($handle);
+                                fclose($handle);
+                                
+                                if ($header) {
+                                    // Count trailing commas
+                                    $trimmed = rtrim($header);
+                                    $trailingCommas = strlen($header) - strlen(rtrim($header, ",\n\r"));
+                                    
+                                    if ($trailingCommas > 1) {
+                                        Notification::make()
+                                            ->title('❌ Format CSV Tidak Valid')
+                                            ->body("File CSV memiliki {$trailingCommas} kolom kosong di akhir header. Maksimal 1 kolom kosong diperbolehkan.\n\nSolusi:\n1. Buka CSV di text editor (Notepad++)\n2. Hapus koma ekstra di akhir baris header\n3. Atau gunakan script clean-csv.php untuk membersihkan file")
+                                            ->danger()
+                                            ->persistent()
+                                            ->duration(15000)
+                                            ->send();
+                                        
+                                        $action->halt();
+                                    }
+                                }
+                            }
+                        }
+                    }),
 
                 Action::make('calculateDiscount')
                     ->label('Hitung Diskon & PPN')

@@ -233,7 +233,9 @@ class VendorSalesOrderDImporter extends Importer
     }
 
     /**
-     * Parse numeric value - handle Indonesian format (comma as decimal)
+     * Parse numeric value from CSV
+     * CSV Format menggunakan KOMA sebagai thousand separator (6,790 = 6790)
+     * BUKAN decimal separator (6,790 ≠ 6.79)
      * Also handles values like " -   " (dash with spaces)
      */
     protected static function parseNumericValue(?string $state): float
@@ -244,21 +246,44 @@ class VendorSalesOrderDImporter extends Importer
 
         $value = trim($state);
         
+        // Remove quotes if any (from CSV parsing)
+        $value = trim($value, '"\' ');
+        $value = trim($value);
+        
         // Handle dash as zero
-        if ($value === '-' || preg_match('/^-\s*$/', $value)) {
+        if ($value === '-' || $value === '' || preg_match('/^-\s*$/', $value)) {
             return 0.0;
         }
 
-        // Remove thousand separators (dots in Indonesian format)
-        // and convert decimal comma to dot
-        if (preg_match('/^\d{1,3}(\.\d{3})*(,\d+)?$/', $value)) {
-            // Indonesian format: 1.234.567,89
-            $value = str_replace('.', '', $value);
-            $value = str_replace(',', '.', $value);
-        } elseif (preg_match('/^\d{1,3}(,\d{3})*(\.\d+)?$/', $value)) {
-            // US format: 1,234,567.89
+        // Vendor CSV format: comma is THOUSAND separator, not decimal
+        // Examples from CSV:
+        // " 6,790 " = 6790 (NOT 6.79)
+        // " 75,369 " = 75369 (NOT 75.37)
+        // "348,670" = 348670
+        
+        // Check if has both dots and commas - need to determine which is thousand sep
+        if (str_contains($value, '.') && str_contains($value, ',')) {
+            // Check order: Indonesian (1.234,56) vs US (1,234.56)
+            $lastDotPos = strrpos($value, '.');
+            $lastCommaPos = strrpos($value, ',');
+            
+            if ($lastDotPos < $lastCommaPos) {
+                // Format: 1.234.567,89 (dots before comma = Indonesian)
+                $value = str_replace('.', '', $value);
+                $value = str_replace(',', '.', $value);
+            } else {
+                // Format: 1,234,567.89 (commas before dot = US)
+                $value = str_replace(',', '', $value);
+            }
+        } elseif (str_contains($value, ',') && !str_contains($value, '.')) {
+            // Format: 6,790 or 348,670 (comma = thousand separator)
+            // Remove comma to get raw number
             $value = str_replace(',', '', $value);
+        } elseif (str_contains($value, '.') && !str_contains($value, ',')) {
+            // Format: 6.79 (dot = decimal) - rare in vendor CSV
+            // Keep as is
         }
+        // else: plain number like 348670 - keep as is
 
         return (float) $value;
     }

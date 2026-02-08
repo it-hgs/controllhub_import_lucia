@@ -2,8 +2,8 @@
 
 **Panduan Pengguna Aplikasi DOME**
 
-**Versi:** 1.3  
-**Tanggal:** 2026-02-01  
+**Versi:** 1.4  
+**Tanggal:** 2026-02-08  
 **Aplikasi:** DOME (Distribution Operation Management Extension)
 
 ---
@@ -12,6 +12,7 @@
 
 | Versi | Tanggal | Update |
 |-------|---------|--------|
+| 1.4 | 2026-02-08 | Tambah fitur SKU Duplicate Detection dengan manual correction |
 | 1.3 | 2026-02-01 | Tambah modul SKU History & Export |
 | 1.2 | 2026-01-27 | Tambah modul Stock Realtime (Warehouse) |
 | 1.1 | 2026-01-26 | Tambah modul SO Approval |
@@ -342,7 +343,74 @@ File CSV harus memiliki kolom:
 | 🟡 Kuning | Nama toko berbeda | Verifikasi manual |
 | ⭐ Bintang | Special retailer | Perlu perhatian khusus |
 
-### 7.5 Kirim ke RCM
+### 7.5 SKU Duplicate Detection
+
+Sistem secara otomatis mendeteksi jika ada produk yang sama diorder dengan SKU yang berbeda dalam satu SO.
+
+#### Apa itu SKU Duplicate?
+
+SKU Duplicate terjadi ketika:
+- Produk yang sama (berdasarkan **nama produk di master**)
+- Diorder dengan **SKU berbeda** dalam satu SO
+
+**Contoh:**
+```
+SKU: ABC123 → Indomie Goreng
+SKU: XYZ789 → Indomie Goreng  (⚠️ Duplicate!)
+```
+
+#### Cara Deteksi:
+1. Sistem membandingkan **SKU_description** dari ProductBusiness master
+2. Jika 2 atau lebih SKU punya nama produk yang sama → terdeteksi duplicate
+3. Sistem menandai dengan **badge kuning** dan **icon warning**
+
+#### Visual Indicator:
+
+| Tampilan | Arti |
+|----------|------|
+| 🔶 Badge kuning | SKU terdeteksi duplicate |
+| Tooltip saat hover | Menampilkan: nama produk, SKU yang disarankan |
+| Tab "SKU Duplicate" | Filter khusus SO dengan duplicate |
+
+#### Cara Memperbaiki:
+
+1. **Lihat di tabel:**
+   - SKU dengan badge kuning = ada duplicate
+   - Hover mouse untuk lihat detail
+
+2. **Klik SKU kuning:**
+   - Modal form akan terbuka
+   - Tampilan:
+     * Info produk yang duplicate
+     * SKU saat ini
+     * SKU yang disarankan (berdasarkan qty terbanyak)
+     * Pilihan SKU lain untuk produk yang sama
+
+3. **Pilih SKU yang benar:**
+   - Pilih dari dropdown
+   - Atau ketik manual SKU baru
+   - Klik **Simpan**
+
+4. **Sistem melakukan:**
+   - Update SKU ke yang baru
+   - Re-validasi stock untuk SKU baru
+   - Re-check duplicate status
+   - Tampilkan notifikasi sukses
+
+#### Filter Tab:
+
+Gunakan tab **"🔶 SKU Duplicate"** untuk:
+- Melihat semua SO yang punya duplicate SKU
+- Badge menampilkan jumlah SO bermasalah
+- Fokus perbaikan SKU duplicate
+
+#### Catatan Penting:
+
+⚠️ **SKU Duplicate bukan error blocking** - SO tetap bisa masuk "Aman Dikirim"  
+✅ **Rekomendasi:** Perbaiki duplicate sebelum kirim untuk menghindari kesalahan  
+📊 **Log Audit:** Semua perubahan SKU dicatat dengan user ID dan timestamp
+
+### 7.6 Kirim ke RCM
 
 1. Pastikan semua data sudah valid (tidak ada merah)
 2. Pilih SO yang akan dikirim (checkbox)
