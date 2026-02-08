@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\SalesOrderHS\Pages;
 
 use App\Filament\Resources\SalesOrderHS\SalesOrderHResource;
+use App\Models\VendorSalesOrderD;
 use App\Models\VendorSalesOrderH;
 use Filament\Actions\CreateAction;
 use Filament\Actions\Action;
@@ -102,7 +103,16 @@ class ListSalesOrderHS extends ListRecords
         
         return [
             'all' => Tab::make('Semua')
-                ->badge(VendorSalesOrderH::where('user_id', $userId)->count()),
+                ->modifyQueryUsing(function (Builder $query) {
+                    return $query->whereHas('header', function ($q) {
+                        $q->where('invoice_status', 'PENDING')
+                          ->whereDoesntHave('invoiceStaging');
+                    });
+                })
+                ->badge(VendorSalesOrderH::where('user_id', $userId)
+                    ->where('invoice_status', 'PENDING')
+                    ->whereDoesntHave('invoiceStaging')
+                    ->count()),
             
             'clean' => Tab::make('✅ Aman Dikirim')
                 ->modifyQueryUsing(function (Builder $query) use ($gantunganRetailers) {
@@ -155,7 +165,12 @@ class ListSalesOrderHS extends ListRecords
                 ->icon('heroicon-o-building-storefront'),
             
             'invalid_sku' => Tab::make('❌ SKU Tidak Ada')
-                ->modifyQueryUsing(fn (Builder $query) => $query->whereHas('header', fn ($q) => $q->where('is_sku_valid', false)))
+                ->modifyQueryUsing(function (Builder $query) use ($userId) {
+                    return $query->whereIn('vendor_sales_order_h_id', VendorSalesOrderD::query()
+                        ->whereHas('header', fn ($q) => $q->where('user_id', $userId))
+                        ->where('is_sku_valid', false)
+                        ->select('vendor_sales_order_h_id'));
+                })
                 ->badge(VendorSalesOrderH::where('user_id', $userId)
                     ->where('is_sku_valid', false)
                     ->count())
@@ -163,7 +178,12 @@ class ListSalesOrderHS extends ListRecords
                 ->icon('heroicon-o-cube'),
             
             'stock_issue' => Tab::make('📦 Stock Kurang')
-                ->modifyQueryUsing(fn (Builder $query) => $query->whereHas('header', fn ($q) => $q->where('is_stock_sufficient', false)))
+                ->modifyQueryUsing(function (Builder $query) use ($userId) {
+                    return $query->whereIn('vendor_sales_order_h_id', VendorSalesOrderD::query()
+                        ->whereHas('header', fn ($q) => $q->where('user_id', $userId))
+                        ->where('is_stock_available', false)
+                        ->select('vendor_sales_order_h_id'));
+                })
                 ->badge(VendorSalesOrderH::where('user_id', $userId)
                     ->where('is_stock_sufficient', false)
                     ->count())
@@ -171,20 +191,25 @@ class ListSalesOrderHS extends ListRecords
                 ->icon('heroicon-o-archive-box-x-mark'),
             
             'qty_zero' => Tab::make('⚠️ Qty 0')
-                ->modifyQueryUsing(fn (Builder $query) => $query->whereHas('header', fn ($q) => $q->whereHas('details', fn ($dq) => $dq->where('unit_quantity', '<=', 0))))
+                ->modifyQueryUsing(function (Builder $query) use ($userId) {
+                    return $query->whereIn('vendor_sales_order_h_id', VendorSalesOrderD::query()
+                        ->whereHas('header', fn ($q) => $q->where('user_id', $userId))
+                        ->where('unit_quantity', '<=', 0)
+                        ->select('vendor_sales_order_h_id'));
+                })
                 ->badge(VendorSalesOrderH::where('user_id', $userId)
                     ->whereHas('details', fn ($q) => $q->where('unit_quantity', '<=', 0))
                     ->count())
                 ->badgeColor('warning')
                 ->icon('heroicon-o-exclamation-triangle'),
             
-            'sent' => Tab::make('✓ Terkirim')
-                ->modifyQueryUsing(fn (Builder $query) => $query->whereHas('header', fn ($q) => $q->whereHas('invoiceStaging', fn ($sq) => $sq->where('status', 'sent'))))
-                ->badge(VendorSalesOrderH::where('user_id', $userId)
-                    ->whereHas('invoiceStaging', fn ($q) => $q->where('status', 'sent'))
-                    ->count())
-                ->badgeColor('info')
-                ->icon('heroicon-o-check-circle'),
+            // 'sent' => Tab::make('✓ Terkirim')
+            //     ->modifyQueryUsing(fn (Builder $query) => $query->whereHas('header', fn ($q) => $q->whereHas('invoiceStaging', fn ($sq) => $sq->where('status', 'sent'))))
+            //     ->badge(VendorSalesOrderH::where('user_id', $userId)
+            //         ->whereHas('invoiceStaging', fn ($q) => $q->where('status', 'sent'))
+            //         ->count())
+            //     ->badgeColor('info')
+            //     ->icon('heroicon-o-check-circle'),
         ];
     }
 }

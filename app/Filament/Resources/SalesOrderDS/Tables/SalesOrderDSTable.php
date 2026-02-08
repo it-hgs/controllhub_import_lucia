@@ -27,7 +27,9 @@ class SalesOrderDSTable
             ->defaultPaginationPageOption(100)
             ->paginated([10, 25, 50, 100])
             ->modifyQueryUsing(fn ($query) => $query
-                ->whereHas('header', fn ($q) => $q->where('user_id', Auth::id()))
+                ->whereHas('header', fn ($q) => $q->where('user_id', Auth::id())
+                    ->where('invoice_status', 'PENDING')
+                    ->whereDoesntHave('invoiceStaging'))
                 ->with('header')
                 ->orderBy('id', 'desc'))
             ->columns([

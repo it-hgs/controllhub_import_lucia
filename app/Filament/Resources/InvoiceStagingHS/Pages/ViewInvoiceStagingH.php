@@ -41,7 +41,7 @@ class ViewInvoiceStagingH extends ViewRecord
                     ]);
                 }),
             
-            EditAction::make(),
+            // EditAction::make(),
         ];
     }
 }

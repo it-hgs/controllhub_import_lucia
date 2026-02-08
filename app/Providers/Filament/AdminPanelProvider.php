@@ -68,11 +68,12 @@ class AdminPanelProvider extends PanelProvider
                     ->navigationLabel('Role & Permissions'),
             ])
              ->navigationGroups([
+                'Vendor SO & Draft Ready',
                 'Invoice Management',
-                 'Finance',
-                 'Import',
-                 'History',
-                 'App Settings',
+                'Finance',
+                'Import',
+                'History',
+                'App Settings',
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
             ->widgets([

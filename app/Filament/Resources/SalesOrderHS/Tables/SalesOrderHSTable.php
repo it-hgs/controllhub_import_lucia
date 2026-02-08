@@ -7,6 +7,8 @@ use App\Filament\Resources\SalesOrderHS\SalesOrderHResource;
 use App\Models\VendorSalesOrderD;
 use App\Models\VendorSalesOrderH;
 use App\Services\InvoiceGeneratorService;
+use App\Services\InvoiceReadyGeneratorService;
+use App\Services\VendorSalesOrderImporterService;
 use App\Services\VendorSoValidationService;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
@@ -15,6 +17,8 @@ use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ImportAction;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\SelectColumn;
@@ -25,11 +29,14 @@ use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Grouping\Group;
 use Filament\Tables\Table;
+use Filament\Schemas\Components\Section;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\HtmlString;
+use Illuminate\Support\Facades\Storage;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 
 class SalesOrderHSTable
 {
@@ -251,6 +258,14 @@ class SalesOrderHSTable
                         };
                     }),
 
+                TextColumn::make('area_code')
+                    ->label('Area')
+                    ->sortable()
+                    ->toggleable()
+                    ->badge()
+                    ->state(fn ($record) => $record->header?->rec_areacode ?? '-')
+                    ->color(fn ($state) => $state && $state !== '-' ? 'info' : 'gray'),
+
                 TextColumn::make('gantungan')
                     ->label('Gantungan')
                     ->toggleable(isToggledHiddenByDefault: true) // Hidden by default untuk performa
@@ -327,6 +342,120 @@ class SalesOrderHSTable
                     ]),
             ])
             ->headerActions([
+                Action::make('importHeaderDetail')
+                    ->label('Import Header + Detail CSV')
+                    ->icon('heroicon-o-arrow-up-tray')
+                    ->color('success')
+                    ->form([
+                        Section::make('Import Vendor SO CSV Files')
+                            ->description('Upload Vendor Sales Order Header dan Detail dalam satu proses')
+                            ->schema([
+                                FileUpload::make('header_file')
+                                    ->label('Header CSV File')
+                                    ->disk('local')
+                                    ->directory('temp-imports')
+                                    ->acceptedFileTypes(['text/csv', 'application/csv', 'text/plain'])
+                                    ->maxSize(10240)
+                                    ->required(),
+                                FileUpload::make('detail_file')
+                                    ->label('Detail CSV File')
+                                    ->disk('local')
+                                    ->directory('temp-imports')
+                                    ->acceptedFileTypes(['text/csv', 'application/csv', 'text/plain'])
+                                    ->maxSize(10240)
+                                    ->required(),
+                                Select::make('rec_areacode')
+                                    ->label('Pilih Area Gudang')
+                                    ->options(function () {
+                                        $allowedAreas = array_keys(config('warehouse.area_rack_prefix', []));
+                                        try {
+                                            return \App\Models\SqlServer\MsCabang::query()
+                                                ->select('cab_code', 'cab_desc')
+                                                ->whereIn('cab_code', $allowedAreas)
+                                                ->orderBy('cab_desc')
+                                                ->get()
+                                                ->mapWithKeys(fn($item) => [
+                                                    $item->cab_code => $item->cab_code . ' - ' . $item->cab_desc
+                                                ])
+                                                ->toArray();
+                                        } catch (\Throwable $e) {
+                                            return config('warehouse.area_options', []);
+                                        }
+                                    })
+                                    ->required()
+                                    ->native(false)
+                                    ->searchable()
+                                    ->helperText('Area akan digunakan untuk generate invoice staging'),
+                            ]),
+                    ])
+                    ->action(function (array $data) {
+                        $importer = app(VendorSalesOrderImporterService::class);
+
+                        try {
+                            $headerFile = $data['header_file'];
+                            $detailFile = $data['detail_file'];
+
+                            if ($headerFile instanceof TemporaryUploadedFile) {
+                                $headerPath = $headerFile->getRealPath();
+                            } else {
+                                $headerFile = is_array($headerFile) ? $headerFile[0] : $headerFile;
+                                $headerPath = Storage::disk('local')->path($headerFile);
+                            }
+
+                            if ($detailFile instanceof TemporaryUploadedFile) {
+                                $detailPath = $detailFile->getRealPath();
+                            } else {
+                                $detailFile = is_array($detailFile) ? $detailFile[0] : $detailFile;
+                                $detailPath = Storage::disk('local')->path($detailFile);
+                            }
+
+                            if (!file_exists($headerPath)) {
+                                throw new \Exception("Header file not found at: " . $headerPath);
+                            }
+                            if (!file_exists($detailPath)) {
+                                throw new \Exception("Detail file not found at: " . $detailPath);
+                            }
+
+                            $areaCode = $data['rec_areacode'] ?? null;
+
+                            $headerResult = $importer->importHeaderCsv($headerPath, $areaCode);
+                            $detailResult = $importer->importDetailCsv($detailPath);
+
+                            try {
+                                if (is_string($headerFile)) {
+                                    Storage::disk('local')->delete($headerFile);
+                                }
+                                if (is_string($detailFile)) {
+                                    Storage::disk('local')->delete($detailFile);
+                                }
+                            } catch (\Exception $e) {
+                                // Ignore cleanup errors
+                            }
+
+                            if ($headerResult['success'] && $detailResult['success']) {
+                                Notification::make()
+                                    ->title('Import Successful')
+                                    ->body("Header: {$headerResult['imported']} imported, {$headerResult['updated']} updated. Detail: {$detailResult['imported']} imported, {$detailResult['updated']} updated.")
+                                    ->success()
+                                    ->send();
+                            } else {
+                                $errors = array_merge($headerResult['errors'] ?? [], $detailResult['errors'] ?? []);
+                                Notification::make()
+                                    ->title('Import Failed')
+                                    ->body(implode("\n", array_slice($errors, 0, 5)))
+                                    ->danger()
+                                    ->send();
+                            }
+                        } catch (\Exception $e) {
+                            Notification::make()
+                                ->title('Import Error')
+                                ->body($e->getMessage())
+                                ->danger()
+                                ->send();
+                        }
+                    })
+                    ->modalWidth('2xl'),
+
                 ImportAction::make('importHeader')
                     ->label('Import Header CSV')
                     ->importer(VendorSalesOrderHImporter::class)
@@ -403,17 +532,18 @@ class SalesOrderHSTable
                                 $areaCode = $order->rec_areacode;
                                 
                                 if (!empty($skuList) && $areaCode) {
-                                    // Query stock dari temp_stock_sku - sama seperti SoHeadsTable
+                                    // Query stock dari temp_stock_sku - sama seperti SoHeadsTable (filter bisnis: Heinz)
                                     try {
                                         $skuListStr = collect($skuList)->map(fn($v) => "'" . str_replace("'", "''", $v) . "'")->implode(',');
                                         $sql = "
                                             SELECT sku_order, stock_akhir
                                             FROM (
                                                 SELECT sku_order, stock_akhir,
-                                                    ROW_NUMBER() OVER (PARTITION BY sku_order ORDER BY created_at DESC) AS RN
+                                                    ROW_NUMBER() OVER (PARTITION BY sku_order, areacode, bisnis ORDER BY created_at DESC) AS RN
                                                 FROM temp_stock_sku WITH (NOLOCK)
                                                 WHERE sku_order IN ({$skuListStr})
                                                   AND areacode = '{$areaCode}'
+                                                  AND bisnis = 'Heinz'
                                             ) sub WHERE sub.RN = 1
                                         ";
                                         $stockData = collect(DB::connection('sqlsrv_tgu')->select($sql))
@@ -634,6 +764,67 @@ class SalesOrderHSTable
                         }
                     }),
 
+                Action::make('generateReadyInvoices')
+                    ->label('Generate Ready (Draft Siap Kirim)')
+                    ->icon('heroicon-o-bolt')
+                    ->color('warning')
+                    ->requiresConfirmation()
+                    ->modalDescription('Generate invoice ke tabel Ready (jalur langsung siap kirim).')
+                    ->action(function () {
+                        $userId = Auth::id();
+                        $orders = VendorSalesOrderH::where('user_id', $userId)
+                            ->where('invoice_status', 'PENDING')
+                            ->whereNotNull('rec_areacode')
+                            ->get();
+
+                        if ($orders->isEmpty()) {
+                            Notification::make()
+                                ->title('Tidak ada data untuk di-generate')
+                                ->warning()
+                                ->send();
+                            return;
+                        }
+
+                        $service = new InvoiceReadyGeneratorService();
+                        $success = 0;
+                        $failed = 0;
+                        $errors = [];
+
+                        foreach ($orders as $order) {
+                            $validation = $service->validateBeforeGenerate($order);
+
+                            if (!$validation['valid']) {
+                                $failed++;
+                                $errors[$order->sales_order_number] = $validation['errors'];
+                                continue;
+                            }
+
+                            try {
+                                $service->generateFromVendorSO($order);
+                                $success++;
+                            } catch (\Throwable $e) {
+                                $failed++;
+                                $errors[$order->sales_order_number] = [$e->getMessage()];
+                            }
+                        }
+
+                        if ($success > 0) {
+                            Notification::make()
+                                ->title("✅ {$success} Invoice Ready Berhasil Dibuat")
+                                ->success()->send();
+                        }
+
+                        if ($failed > 0) {
+                            $errorMsg = collect($errors)->map(fn($errs, $so) => "{$so}: " . implode(', ', $errs))->take(5)->implode("\n");
+                            Notification::make()
+                                ->title("❌ {$failed} SO Gagal Generate Ready")
+                                ->body($errorMsg)
+                                ->danger()
+                                ->persistent()
+                                ->send();
+                        }
+                    }),
+
                 Action::make('setAreaAll')
                     ->label('Set Area')
                     ->icon('heroicon-o-map-pin')
@@ -659,7 +850,20 @@ class SalesOrderHSTable
                             })
                             ->required()
                             ->native(false)
-                            ->searchable(),
+                            ->searchable()
+                            ->helperText(function () {
+                                $currentArea = VendorSalesOrderH::where('user_id', Auth::id())
+                                    ->whereNotNull('rec_areacode')
+                                    ->orderByDesc('updated_at')
+                                    ->value('rec_areacode');
+                                return $currentArea ? "Area saat ini: {$currentArea}" : 'Area saat ini: belum dipilih';
+                            })
+                            ->default(function () {
+                                return VendorSalesOrderH::where('user_id', Auth::id())
+                                    ->whereNotNull('rec_areacode')
+                                    ->orderByDesc('updated_at')
+                                    ->value('rec_areacode');
+                            }),
                     ])
                     ->action(function (array $data) {
                         $userId = Auth::id();
@@ -671,12 +875,8 @@ class SalesOrderHSTable
                             if ($cabang) $comCode = $cabang->cab_desc;
                         } catch (\Throwable $e) {}
 
-                        // Update semua SO yang belum ada area (NULL atau empty string)
+                        // Update semua SO milik user (override area)
                         $count = VendorSalesOrderH::where('user_id', $userId)
-                            ->where(function ($q) {
-                                $q->whereNull('rec_areacode')
-                                  ->orWhere('rec_areacode', '');
-                            })
                             ->update([
                                 'rec_areacode' => $areaCode,
                                 'rec_comcode' => $comCode,
@@ -780,6 +980,69 @@ class SalesOrderHSTable
                                 $errorMsg = collect($errors)->map(fn($errs, $so) => "{$so}: " . implode(', ', $errs))->take(5)->implode("\n");
                                 Notification::make()
                                     ->title("❌ {$failed} SO Gagal Generate")
+                                    ->body($errorMsg)
+                                    ->danger()
+                                    ->persistent()
+                                    ->send();
+                            }
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
+                    BulkAction::make('generateReadySelected')
+                        ->label('Generate Ready (Draft Siap Kirim)')
+                        ->icon('heroicon-o-bolt')
+                        ->color('warning')
+                        ->requiresConfirmation()
+                        ->modalDescription('Generate invoice ke tabel Ready untuk SO yang dipilih.')
+                        ->action(function (Collection $records) {
+                            $headerIds = $records->pluck('vendor_sales_order_h_id')->unique();
+
+                            $orders = VendorSalesOrderH::whereIn('id', $headerIds)
+                                ->where('invoice_status', 'PENDING')
+                                ->whereNotNull('rec_areacode')
+                                ->get();
+
+                            if ($orders->isEmpty()) {
+                                Notification::make()
+                                    ->title('Tidak ada SO yang valid untuk di-generate')
+                                    ->body('Pastikan SO memiliki area dan belum pernah di-generate.')
+                                    ->warning()->send();
+                                return;
+                            }
+
+                            $service = new InvoiceReadyGeneratorService();
+                            $success = 0;
+                            $failed = 0;
+                            $errors = [];
+
+                            foreach ($orders as $order) {
+                                $validation = $service->validateBeforeGenerate($order);
+
+                                if (!$validation['valid']) {
+                                    $failed++;
+                                    $errors[$order->sales_order_number] = $validation['errors'];
+                                    continue;
+                                }
+
+                                try {
+                                    $service->generateFromVendorSO($order);
+                                    $success++;
+                                } catch (\Throwable $e) {
+                                    $failed++;
+                                    $errors[$order->sales_order_number] = [$e->getMessage()];
+                                }
+                            }
+
+                            if ($success > 0) {
+                                Notification::make()
+                                    ->title("✅ {$success} Invoice Ready Berhasil Dibuat")
+                                    ->success()->send();
+                            }
+
+                            if ($failed > 0) {
+                                $errorMsg = collect($errors)->map(fn($errs, $so) => "{$so}: " . implode(', ', $errs))->take(5)->implode("\n");
+                                Notification::make()
+                                    ->title("❌ {$failed} SO Gagal Generate Ready")
                                     ->body($errorMsg)
                                     ->danger()
                                     ->persistent()

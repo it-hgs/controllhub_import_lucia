@@ -3,9 +3,11 @@
 namespace App\Filament\Pages;
 
 use Filament\Pages\Page;
+use Filament\Support\Enums\Width;
 
 class TutorialImport extends Page
 {
+    protected Width|string|null $maxContentWidth = Width::Full;
     protected static \BackedEnum|string|null $navigationIcon = 'heroicon-o-academic-cap';
     protected static ?string $navigationLabel = '📖 Tutorial Import';
     protected static ?string $title = 'Tutorial Sistem Import Vendor ke RCM';

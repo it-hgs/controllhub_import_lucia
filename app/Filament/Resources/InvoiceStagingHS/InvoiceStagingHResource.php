@@ -63,9 +63,9 @@ class InvoiceStagingHResource extends Resource
     {
         return [
             'index' => ListInvoiceStagingHS::route('/'),
-            'create' => CreateInvoiceStagingH::route('/create'),
+            // 'create' => CreateInvoiceStagingH::route('/create'),
             'view' => ViewInvoiceStagingH::route('/{record}'),
-            'edit' => EditInvoiceStagingH::route('/{record}/edit'),
+            // 'edit' => EditInvoiceStagingH::route('/{record}/edit'),
         ];
     }
 

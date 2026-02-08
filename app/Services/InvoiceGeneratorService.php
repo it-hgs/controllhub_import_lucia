@@ -71,23 +71,40 @@ class InvoiceGeneratorService
 
     /**
      * Generate invimp_code dengan format INV-YYYYMM-NNNNN
-     * Mengambil sequence terakhir dari database
+     * Mengambil sequence terakhir dari SQL Server (RCM),
+     * fallback ke tabel lokal jika SQL Server tidak tersedia.
      */
     public function generateInvimpCode(): string
     {
         $prefix = 'INV-' . now()->format('Ym') . '-';
-        
-        // Get last invimp_code for this month
+
+        // 1) Prefer SQL Server (RCM)
+        try {
+            $latest = DB::connection('sqlsrv_tgu')
+                ->table('tgu_tr_invoice_h_import')
+                ->where('invimp_code', 'like', $prefix . '%')
+                ->orderBy('invimp_code', 'desc')
+                ->first();
+
+            if ($latest && preg_match('/INV-\d{6}-(\d{5})$/', $latest->invimp_code, $matches)) {
+                $sequence = intval($matches[1]) + 1;
+                return sprintf('%s%05d', $prefix, $sequence);
+            }
+        } catch (\Throwable $e) {
+            // Fallback to local if SQL Server unavailable
+        }
+
+        // 2) Fallback: local staging table
         $lastInvoice = InvoiceStagingH::where('invimp_code', 'like', $prefix . '%')
             ->orderByRaw("CAST(SUBSTRING(invimp_code, -5) AS UNSIGNED) DESC")
             ->first();
-        
+
         if ($lastInvoice && preg_match('/INV-\d{6}-(\d{5})$/', $lastInvoice->invimp_code, $matches)) {
             $sequence = intval($matches[1]) + 1;
         } else {
             $sequence = 1;
         }
-        
+
         return sprintf('%s%05d', $prefix, $sequence);
     }
 
@@ -122,10 +139,10 @@ class InvoiceGeneratorService
             $staging->calculateTotals();
             $staging->save();
             
-            // 4. Langsung mark as sent (tidak perlu tombol kirim terpisah)
+            // 4. Mark as ready (menunggu proses send ke RCM)
             $staging->update([
-                'status' => 'sent',
-                'sent_at' => now(),
+                'status' => 'ready',
+                'sent_at' => null,
             ]);
 
             // 5. Update vendor SO status

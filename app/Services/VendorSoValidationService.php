@@ -282,7 +282,7 @@ class VendorSoValidationService
                 ->map(fn($v) => strtolower(trim($v)))
                 ->keyBy(fn($v) => $v);
 
-            // 2. Query stock dari temp_stock_sku - ambil record terbaru per SKU
+            // 2. Query stock dari temp_stock_sku - ambil record terbaru per SKU (filter bisnis: Heinz)
             $sql = "
                 SELECT 
                     sku_order,
@@ -292,12 +292,13 @@ class VendorSoValidationService
                         sku_order,
                         stock_akhir,
                         ROW_NUMBER() OVER (
-                            PARTITION BY sku_order
+                            PARTITION BY sku_order, areacode, bisnis
                             ORDER BY created_at DESC
                         ) AS RN
                     FROM temp_stock_sku WITH (NOLOCK)
                     WHERE sku_order IN ({$skuList})
                       AND areacode = '{$areaCode}'
+                      AND bisnis = 'Heinz'
                 ) sub
                 WHERE sub.RN = 1
             ";

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\InvoiceStagingDS\Tables;
 
+use App\Models\InvoiceStagingD;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
@@ -16,6 +17,9 @@ class InvoiceStagingDSTable
     public static function configure(Table $table): Table
     {
         return $table
+            ->query(fn () => InvoiceStagingD::query()
+                ->whereHas('header', fn ($q) => $q->where('status', '!=', 'sent'))
+            )
             ->columns([
                 TextColumn::make('invoice_staging_h_id')
                     ->numeric()

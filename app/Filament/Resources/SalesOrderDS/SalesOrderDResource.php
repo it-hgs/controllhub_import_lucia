@@ -26,7 +26,7 @@ class SalesOrderDResource extends Resource
     
     protected static ?string $navigationLabel = 'Vendor SO Detail';
     
-    protected static string|UnitEnum|null $navigationGroup = 'Invoice Management';
+    protected static string|UnitEnum|null $navigationGroup = 'Vendor SO & Draft Ready';
     
     protected static ?int $navigationSort = 1;
 

@@ -48,7 +48,7 @@ class ListInvoiceStagingHS extends ListRecords
                             ->send();
                     }
                 }),
-            CreateAction::make(),
+            // CreateAction::make(),
         ];
     }
 }

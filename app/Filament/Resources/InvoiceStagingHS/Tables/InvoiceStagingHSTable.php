@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\InvoiceStagingHS\Tables;
 
 use Filament\Actions\BulkActionGroup;
+use Filament\Actions\BulkAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ForceDeleteBulkAction;
@@ -404,66 +405,113 @@ class InvoiceStagingHSTable
                         }
                     }),
                 
-                // Quick Action: Sync + Approve + Send in one click
-                Action::make('complete_and_send')
-                    ->label('Complete & Send to RCM')
-                    ->icon('heroicon-o-rocket-launch')
-                    ->color('primary')
-                    ->requiresConfirmation()
-                    ->modalHeading('Complete & Send to RCM')
-                    ->modalDescription('Ini akan: 1) Sync dari Compare, 2) Approve & Lock, 3) Kirim ke RCM. Lanjutkan?')
-                    ->visible(function ($record) {
-                        // Show if has compare data, matched, not sent yet
-                        if ($record->status === 'sent') return false;
-                        $compare = InvoiceCompareH::where('sales_order_number', $record->sales_order_number)->first();
-                        return $compare && $compare->is_matched;
-                    })
-                    ->action(function ($record) {
-                        try {
-                            $syncService = new InvoiceSyncService();
-                            $rcmService = new InvoiceRcmSyncService();
-                            
-                            // Step 1: Sync from Compare (if needed)
-                            $compare = InvoiceCompareH::where('sales_order_number', $record->sales_order_number)->first();
-                            if ($compare->has_discrepancy && !$record->synced_with_compare) {
-                                $syncService->syncFromCompare($record);
-                                $record->refresh();
-                            }
-                            
-                            // Step 2: Approve if not approved yet
-                            if (!$record->approved_for_sending) {
-                                $syncService->approveForSending($record);
-                                $record->refresh();
-                            }
-                            
-                            // Step 3: Send to RCM
-                            $rcmService->sendToRcm($record);
-                            
-                            Notification::make()
-                                ->success()
-                                ->title('Berhasil!')
-                                ->body("Invoice {$record->invoice_number} berhasil dikirim ke RCM")
-                                ->send();
-                                
-                        } catch (\Exception $e) {
-                            Notification::make()
-                                ->danger()
-                                ->title('Gagal!')
-                                ->body($e->getMessage())
-                                ->send();
-                        }
-                    }),
-                
-                EditAction::make()
-                    ->hidden(fn ($record) => $record->status === 'sent' || $record->approved_for_sending),
+                // EditAction::make()
+                //     ->hidden(fn ($record) => $record->status === 'sent' || $record->approved_for_sending),
             ])
             ->bulkActions([
                 BulkActionGroup::make([
-                    Action::make('send_selected_to_rcm')
+                    BulkAction::make('sync_selected_from_compare')
+                        ->label('Sync Selected from Compare')
+                        ->icon('heroicon-o-arrow-path')
+                        ->color('warning')
+                        ->requiresConfirmation()
+                        ->visible(function ($records) {
+                            if (!$records) return false;
+                            return $records->contains(function ($record) {
+                                $compare = InvoiceCompareH::where('sales_order_number', $record->sales_order_number)->first();
+                                return $compare && $compare->has_discrepancy && !$record->synced_with_compare;
+                            });
+                        })
+                        ->action(function ($records) {
+                            $service = new InvoiceSyncService();
+                            $success = 0;
+                            $skipped = 0;
+                            $failed = 0;
+
+                            foreach ($records as $record) {
+                                try {
+                                    $compare = InvoiceCompareH::where('sales_order_number', $record->sales_order_number)->first();
+                                    if (!$compare || !$compare->has_discrepancy || $record->synced_with_compare) {
+                                        $skipped++;
+                                        continue;
+                                    }
+                                    $service->syncFromCompare($record);
+                                    $success++;
+                                } catch (\Exception $e) {
+                                    $failed++;
+                                }
+                            }
+
+                            Notification::make()
+                                ->title('Sync selesai')
+                                ->body("Berhasil: {$success}, Lewat: {$skipped}, Gagal: {$failed}")
+                                ->success()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
+                    BulkAction::make('approve_selected_for_sending')
+                        ->label('Approve & Lock Selected')
+                        ->icon('heroicon-o-lock-closed')
+                        ->color('success')
+                        ->requiresConfirmation()
+                        ->visible(function ($records) {
+                            if (!$records) return false;
+                            return $records->contains(function ($record) {
+                                if ($record->approved_for_sending || $record->status === 'sent') return false;
+                                $compare = InvoiceCompareH::where('sales_order_number', $record->sales_order_number)->first();
+                                if (!$compare || !$compare->is_matched) return false;
+                                if ($compare->has_discrepancy && !$record->synced_with_compare) return false;
+                                return true;
+                            });
+                        })
+                        ->action(function ($records) {
+                            $service = new InvoiceSyncService();
+                            $success = 0;
+                            $skipped = 0;
+                            $failed = 0;
+
+                            foreach ($records as $record) {
+                                try {
+                                    if ($record->approved_for_sending || $record->status === 'sent') {
+                                        $skipped++;
+                                        continue;
+                                    }
+                                    $compare = InvoiceCompareH::where('sales_order_number', $record->sales_order_number)->first();
+                                    if (!$compare || !$compare->is_matched) {
+                                        $skipped++;
+                                        continue;
+                                    }
+                                    if ($compare->has_discrepancy && !$record->synced_with_compare) {
+                                        $skipped++;
+                                        continue;
+                                    }
+                                    $service->approveForSending($record);
+                                    $success++;
+                                } catch (\Exception $e) {
+                                    $failed++;
+                                }
+                            }
+
+                            Notification::make()
+                                ->title('Approve selesai')
+                                ->body("Berhasil: {$success}, Lewat: {$skipped}, Gagal: {$failed}")
+                                ->success()
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+
+                    BulkAction::make('send_selected_to_rcm')
                         ->label('Send Selected to RCM')
                         ->icon('heroicon-o-paper-airplane')
                         ->color('success')
                         ->requiresConfirmation()
+                        ->visible(function ($records) {
+                            if (!$records) return false;
+                            return $records->contains(function ($record) {
+                                return $record->approved_for_sending && $record->status !== 'sent';
+                            });
+                        })
                         ->action(function ($records) {
                             $service = new InvoiceRcmSyncService();
                             $ids = $records->pluck('id')->toArray();
@@ -484,11 +532,12 @@ class InvoiceStagingHSTable
                                     ->body("{$result['failed']} invoice gagal: " . implode(', ', $result['errors']))
                                     ->send();
                             }
-                        }),
+                        })
+                        ->deselectRecordsAfterCompletion(),
                     
-                    DeleteBulkAction::make(),
-                    ForceDeleteBulkAction::make(),
-                    RestoreBulkAction::make(),
+                    // DeleteBulkAction::make(),
+                    // ForceDeleteBulkAction::make(),
+                    // RestoreBulkAction::make(),
                 ]),
             ])
             ->defaultSort('created_at', 'desc');
