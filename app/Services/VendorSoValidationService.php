@@ -57,6 +57,11 @@ class VendorSoValidationService
         $updates = array_merge($updates, $duplicateSkuResult['updates']);
         // Note: Duplicate SKU is warning, not error - tidak block generate invoice
 
+        // 5. Validate Deprecated SKU (dari master SKU Replacement)
+        $deprecatedSkuResult = $this->validateDeprecatedSku($so);
+        $updates = array_merge($updates, $deprecatedSkuResult['updates']);
+        // Note: Deprecated SKU is warning with suggestion, not blocking error
+
         // Set validation timestamp
         $updates['validated_at'] = now();
         $updates['validation_message'] = empty($errors) ? null : implode('; ', array_unique($errors));
@@ -278,16 +283,26 @@ class VendorSoValidationService
             // Build SKU list for query
             $skuList = $skuCodes->map(fn($v) => "'" . str_replace("'", "''", $v) . "'")->implode(',');
             $areaCode = $so->rec_areacode;
+            $unitBisnis = $so->preferred_unit_bisnis ?? 'Heinz'; // Default ke Heinz jika null
 
             // 1. Check SKU existence from ProductBusiness (master data)
-            $validSkusInMaster = collect(DB::connection('sqlsrv_tgu')
+            // Filter berdasarkan kolom Business untuk memastikan SKU sesuai dengan unit bisnis yang dipilih
+            $query = DB::connection('sqlsrv_tgu')
                 ->table('tgu_ms_product_Business')
-                ->whereIn('SKU_Business', $skuCodes)
-                ->pluck('SKU_Business'))
+                ->whereIn('SKU_Business', $skuCodes);
+            
+            // Filter berdasarkan unit bisnis jika tersedia
+            if ($unitBisnis) {
+                $query->where('Business', $unitBisnis);
+            }
+            
+            $validSkusInMaster = collect($query->pluck('SKU_Business'))
                 ->map(fn($v) => strtolower(trim($v)))
                 ->keyBy(fn($v) => $v);
 
-            // 2. Query stock dari temp_stock_sku - ambil record terbaru per SKU (filter bisnis: Heinz)
+            // 2. Query stock dari temp_stock_sku - ambil record terbaru per SKU
+            // Filter berdasarkan unit bisnis yang dipilih
+            $unitBisnisEscaped = str_replace("'", "''", $unitBisnis);
             $sql = "
                 SELECT 
                     sku_order,
@@ -303,7 +318,7 @@ class VendorSoValidationService
                     FROM temp_stock_sku WITH (NOLOCK)
                     WHERE sku_order IN ({$skuList})
                       AND areacode = '{$areaCode}'
-                      AND bisnis = 'Heinz'
+                      AND bisnis = '{$unitBisnisEscaped}'
                 ) sub
                 WHERE sub.RN = 1
             ";
@@ -419,6 +434,9 @@ class VendorSoValidationService
         $duplicates = [];
         
         try {
+            // Get preferred unit bisnis for filtering
+            $preferredUnitBisnis = $so->preferred_unit_bisnis ?? 'Heinz';
+            
             // Get all details for this SO
             $details = VendorSalesOrderD::where('vendor_sales_order_h_id', $so->id)->get();
             
@@ -438,12 +456,14 @@ class VendorSoValidationService
             
             foreach ($details as $detail) {
                 $sku = $detail->stock_keeping_unit;
-                $cacheKey = "product_name_sku_" . md5($sku);
+                $cacheKey = "product_name_sku_business_" . md5($sku . '_' . $preferredUnitBisnis);
                 
-                // Get product name from master dengan cache
-                $productName = Cache::remember($cacheKey, self::CACHE_TTL, function () use ($sku) {
+                // Get product name from master dengan cache dan filter Business
+                $productName = Cache::remember($cacheKey, self::CACHE_TTL, function () use ($sku, $preferredUnitBisnis) {
                     try {
-                        $product = \App\Models\SqlServer\ProductBusiness::where('SKU_Business', $sku)->first();
+                        $product = \App\Models\SqlServer\ProductBusiness::where('SKU_Business', $sku)
+                            ->where('Business', $preferredUnitBisnis)
+                            ->first();
                         return $product ? trim($product->SKU_description) : null;
                     } catch (\Throwable $e) {
                         Log::warning("Failed to lookup product for SKU: {$sku}", ['error' => $e->getMessage()]);
@@ -513,6 +533,127 @@ class VendorSoValidationService
             $updates['has_duplicate_sku_by_name'] = false;
             $updates['duplicate_sku_count'] = 0;
             $updates['duplicate_sku_details'] = null;
+        }
+        
+        return ['updates' => $updates];
+    }
+
+    /**
+     * Validate Deprecated SKU
+     * 
+     * Cek apakah SKU dalam SO termasuk SKU yang sudah tidak aktif/deprecated.
+     * Jika deprecated dan ada replacement, berikan saran SKU pengganti.
+     */
+    public function validateDeprecatedSku(VendorSalesOrderH $so): array
+    {
+        $updates = [];
+        $deprecatedSkus = [];
+        
+        try {
+            // Get preferred unit bisnis for filtering
+            $preferredUnitBisnis = $so->preferred_unit_bisnis ?? 'Heinz';
+            
+            // Get all details for this SO
+            $details = VendorSalesOrderD::where('vendor_sales_order_h_id', $so->id)->get();
+            
+            if ($details->isEmpty()) {
+                return [
+                    'updates' => [
+                        'has_deprecated_sku' => false,
+                        'deprecated_sku_count' => 0,
+                        'deprecated_sku_details' => null,
+                    ]
+                ];
+            }
+            
+            // Get all deprecated SKUs for this business from master
+            $deprecatedSkuMap = \App\Models\SkuReplacement::active()
+                ->forBusiness($preferredUnitBisnis)
+                ->get()
+                ->keyBy(fn($item) => strtolower(trim($item->old_sku)));
+            
+            // Check each detail SKU
+            foreach ($details as $detail) {
+                $sku = strtolower(trim($detail->stock_keeping_unit ?? ''));
+                
+                if (empty($sku)) {
+                    continue;
+                }
+                
+                // Check if this SKU is deprecated
+                if ($deprecatedSkuMap->has($sku)) {
+                    $replacement = $deprecatedSkuMap->get($sku);
+                    
+                    // Get actual product description from ProductBusiness for replacement SKU
+                    $replacementDescription = $replacement->new_sku_description;
+                    if ($replacement->new_sku) {
+                        try {
+                            $replacementProduct = \App\Models\SqlServer\ProductBusiness::where('SKU_Business', $replacement->new_sku)
+                                ->where('Business', $preferredUnitBisnis)
+                                ->first();
+                            if ($replacementProduct) {
+                                $replacementDescription = $replacementProduct->SKU_description;
+                            }
+                        } catch (\Throwable $e) {
+                            // Use description from SkuReplacement if ProductBusiness lookup fails
+                        }
+                    }
+                    
+                    $deprecatedSkus[] = [
+                        'sku' => $detail->stock_keeping_unit,
+                        'sku_description' => $replacement->old_sku_description,
+                        'status' => $replacement->status,
+                        'replacement_sku' => $replacement->new_sku,
+                        'replacement_description' => $replacementDescription,
+                        'reason' => $replacement->reason,
+                        'detail_id' => $detail->id,
+                    ];
+                    
+                    // Build validation message
+                    $statusLabel = match($replacement->status) {
+                        'replaced' => 'digantikan',
+                        'discontinued' => 'dihentikan',
+                        default => 'tidak aktif'
+                    };
+                    
+                    $validationMessage = "SKU sudah {$statusLabel}";
+                    if ($replacement->new_sku) {
+                        $validationMessage .= ". Gunakan SKU: {$replacement->new_sku}";
+                        if ($replacementDescription) {
+                            $validationMessage .= " ({$replacementDescription})";
+                        }
+                    }
+                    
+                    // Update detail record
+                    $detail->update([
+                        'is_deprecated_sku' => true,
+                        'replacement_sku' => $replacement->new_sku,
+                        'deprecated_sku_message' => $validationMessage,
+                    ]);
+                } else {
+                    // Reset deprecated flag if SKU is not deprecated
+                    $detail->update([
+                        'is_deprecated_sku' => false,
+                        'replacement_sku' => null,
+                        'deprecated_sku_message' => null,
+                    ]);
+                }
+            }
+            
+            // Update header
+            $updates['has_deprecated_sku'] = !empty($deprecatedSkus);
+            $updates['deprecated_sku_count'] = count($deprecatedSkus);
+            $updates['deprecated_sku_details'] = !empty($deprecatedSkus) ? json_encode($deprecatedSkus) : null;
+            
+        } catch (\Throwable $e) {
+            Log::error("Failed to validate deprecated SKU for SO: {$so->sales_order_number}", [
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString()
+            ]);
+            
+            $updates['has_deprecated_sku'] = false;
+            $updates['deprecated_sku_count'] = 0;
+            $updates['deprecated_sku_details'] = null;
         }
         
         return ['updates' => $updates];

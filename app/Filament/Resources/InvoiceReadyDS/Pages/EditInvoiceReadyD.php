@@ -14,8 +14,8 @@ class EditInvoiceReadyD extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
-            ViewAction::make(),
-            DeleteAction::make(),
+            // ViewAction::make(),
+            // DeleteAction::make(),
         ];
     }
 }

@@ -14,34 +14,59 @@ use Exception;
 class InvoiceReadyGeneratorService
 {
     /**
+     * Minimum net value untuk SO (dalam Rupiah)
+     */
+    public const MINIMUM_ORDER_VALUE = 55000;
+
+    /**
      * Validasi SO sebelum generate invoice ready
      */
     public function validateBeforeGenerate(VendorSalesOrderH $vendorSO): array
     {
         $errors = [];
 
+        // 1. Validasi Toko
         if ($vendorSO->is_retailer_valid !== true) {
             $errors[] = "Toko tidak ditemukan (retailer_code: {$vendorSO->retailer_code})";
         }
 
+        // 2. Validasi SKU
         if ($vendorSO->is_sku_valid !== true) {
             $invalidCount = $vendorSO->invalid_sku_count ?? 0;
             $errors[] = "Ada {$invalidCount} SKU tidak ditemukan di master";
         }
 
+        // 3. Validasi Detail tidak kosong
         if ($vendorSO->details()->count() === 0) {
             $errors[] = "SO tidak memiliki detail items (SKU kosong)";
         }
 
-        if ($vendorSO->has_gantungan === true) {
-            $amount = number_format($vendorSO->gantungan_amount ?? 0, 0, ',', '.');
+        // 4. Validasi Gantungan (AR) - cek real-time
+        $gantunganAmount = $this->checkGantunganRealtime($vendorSO->retailer_code);
+        if ($gantunganAmount > 0) {
+            $amount = number_format($gantunganAmount, 0, ',', '.');
             $errors[] = "Toko memiliki gantungan (AR) sebesar Rp {$amount}";
         }
 
+        // 5. Validasi Area
         if (empty($vendorSO->rec_areacode)) {
             $errors[] = "Area belum dipilih";
         }
 
+        // 6. Validasi SO Duplikat - BLOCKING
+        if ($vendorSO->is_duplicate === true) {
+            $errors[] = "SO duplikat dengan SO lain yang sudah ada";
+        }
+
+        // 7. Validasi Minimum Order Value - BLOCKING
+        $totalNetValue = $vendorSO->details()->sum('line_net_value');
+        if ($totalNetValue < self::MINIMUM_ORDER_VALUE) {
+            $formatted = number_format($totalNetValue, 0, ',', '.');
+            $minFormatted = number_format(self::MINIMUM_ORDER_VALUE, 0, ',', '.');
+            $errors[] = "Total order Rp {$formatted} dibawah minimum Rp {$minFormatted}";
+        }
+
+        // 8. Validasi belum pernah generate
         $existing = InvoiceReadyH::where('vendor_so_id', $vendorSO->id)->first();
         if ($existing) {
             $errors[] = "Invoice ready sudah dibuat sebelumnya";
@@ -51,6 +76,28 @@ class InvoiceReadyGeneratorService
             'valid' => empty($errors),
             'errors' => $errors,
         ];
+    }
+
+    /**
+     * Check gantungan real-time dari SQL Server
+     */
+    protected function checkGantunganRealtime(?string $retailerCode): float
+    {
+        if (empty($retailerCode)) {
+            return 0;
+        }
+
+        try {
+            return (float) DB::connection('sqlsrv_tgu')
+                ->table('tgu_tr_invoice_h_import as h')
+                ->leftJoin('TGU_tr_invoice_d_driver as d', 'h.invoice_number', '=', 'd.inv_invoice_number')
+                ->where('h.retailer_code', $retailerCode)
+                ->where('h.invoice_date', '>=', '2022-01-01')
+                ->whereNull('d.inv_invoice_number')
+                ->sum('h.net_value');
+        } catch (\Throwable $e) {
+            return 0;
+        }
     }
 
     /**
@@ -178,6 +225,8 @@ class InvoiceReadyGeneratorService
 
                 'distributor_stock_keeping_unit' => $detail->stock_keeping_unit ?? $detail->sku,
                 'principal_stock_keeping_unit' => $detail->principal_stock_keeping_unit ?? $detail->psku ?? $detail->stock_keeping_unit,
+                'original_sku' => $detail->original_sku, // SKU asli sebelum diubah
+                'sku_change_note' => $detail->sku_change_note, // Catatan perubahan SKU
                 'product_name' => $detail->product_name,
                 'unit' => 'CTN',
 

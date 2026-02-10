@@ -23,12 +23,14 @@ class SalesOrderHResource extends Resource
     protected static ?string $model = VendorSalesOrderH::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedShoppingCart;
-    
-    protected static ?string $navigationLabel = 'Vendor SO Head';
+    protected static ?string $modelLabel = 'Vendor SO Import Heading';
+    protected static ?string $pluralModelLabel = 'Vendor SO Import Heading';
+    protected static ?string $navigationLabel = 'Vendor SO Import Heading';
     
     protected static string|UnitEnum|null $navigationGroup = 'Vendor SO & Draft Ready';
     
-    protected static ?int $navigationSort = 1;
+    protected static ?int $navigationSort = -99;
+    protected static ?string $slug = 'sales-order-h-s';
 
     public static function form(Schema $schema): Schema
     {

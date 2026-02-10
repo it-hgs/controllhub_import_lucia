@@ -59,6 +59,7 @@ class TutorialImport extends Page
                     '✅ Cek apakah toko punya gantungan',
                     '✅ Cek SO duplikat/double',
                     '✅ Cek SKU duplicate (produk sama tapi SKU beda)',
+                    '✅ Cek SKU deprecated/tidak aktif (ada pengganti)',
                 ],
                 'tips' => [
                     'Validasi berjalan otomatis, tidak perlu action dari user',
@@ -74,17 +75,19 @@ class TutorialImport extends Page
                 'details' => [
                     'Buka menu <strong>Vendor SO → List Vendor SO</strong>',
                     'Gunakan tab filter untuk melihat status data:',
-                    '<span class="text-red-600">❌ Kode SKU Salah</span> - SKU tidak ada di master, hubungi IT untuk tambah SKU',
-                    '<span class="text-yellow-600">📦 Stock Kurang</span> - Stok tidak mencukupi, koordinasi dengan gudang',
-                    '<span class="text-red-600">❌ Toko Tidak Ada</span> - Kode toko tidak valid, hubungi sales admin',
-                    '<span class="text-red-600">⚠️ SO Double</span> - SO sudah pernah diimport, cek duplikasi',
-                    '<span class="text-orange-600">💰 Ada Gantungan</span> - Toko punya hutang, koordinasi finance',
-                    '<span class="text-yellow-600">🔶 SKU Duplicate</span> - Produk sama diorder dengan SKU berbeda, klik SKU kuning untuk perbaiki',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">Kode SKU Salah</span> - SKU tidak ada di master, hubungi IT untuk tambah SKU',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-yellow-100 text-yellow-800">Stock Kurang</span> - Stok tidak mencukupi, koordinasi dengan gudang',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">Toko Tidak Ada</span> - Kode toko tidak valid, hubungi sales admin',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">SO Duplikat</span> - SO sudah pernah diimport, TIDAK BISA dikirim',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">Gantungan (AR)</span> - Toko punya hutang, TIDAK BISA dikirim sampai lunas',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">Order &lt; 55rb</span> - Total pesanan dibawah minimum, TIDAK BISA dikirim',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-yellow-100 text-yellow-800">SKU Duplicate</span> - Produk sama diorder dengan SKU berbeda, klik SKU kuning untuk perbaiki',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-orange-100 text-orange-800">SKU Deprecated</span> - SKU sudah tidak aktif/digantikan, klik tombol "Ganti SKU" untuk otomatis ganti ke SKU baru',
                 ],
                 'tips' => [
                     'Prioritaskan penanganan error SKU dan Toko karena bersifat blocking',
+                    'SO Duplikat, Gantungan, dan Order < 55rb akan di-BLOCK saat generate invoice',
                     'Stock kurang bisa dikomunikasikan dengan vendor untuk adjustment',
-                    'Data dengan gantungan bisa ditunda pengiriman',
                 ],
             ],
             [
@@ -193,6 +196,18 @@ class TutorialImport extends Page
             [
                 'question' => 'Bagaimana cara memperbaiki SKU Duplicate?',
                 'answer' => 'Klik langsung pada SKU yang berwarna kuning dengan badge duplicate. Sistem akan membuka modal form yang menampilkan SKU saat ini, SKU yang disarankan, dan pilihan SKU lain untuk produk yang sama. Pilih SKU yang benar, lalu klik Simpan. Sistem akan otomatis melakukan re-validasi stock untuk SKU yang baru.',
+            ],
+            [
+                'question' => 'Apa itu SKU Deprecated/Tidak Aktif?',
+                'answer' => 'SKU Deprecated adalah SKU yang sudah tidak aktif, digantikan, atau dihentikan produksinya. Sistem akan memberikan warning berwarna oranye (🟠) dan menampilkan tombol "Ganti SKU" jika ada SKU pengganti yang tersedia. Data SKU deprecated dikelola oleh admin di menu Master Data → SKU Replacement.',
+            ],
+            [
+                'question' => 'Bagaimana cara mengganti SKU Deprecated?',
+                'answer' => 'Jika SKU terdeteksi deprecated dan ada SKU pengganti, akan muncul tombol "Ganti SKU" berwarna kuning di kolom action. Cukup klik tombol tersebut dan konfirmasi. Sistem akan otomatis mengganti SKU ke versi baru, mengambil nama produk dari master, dan melakukan re-validasi stock. Catatan perubahan SKU akan tersimpan untuk tracking.',
+            ],
+            [
+                'question' => 'Apakah perubahan SKU tercatat di sistem?',
+                'answer' => 'Ya, setiap perubahan SKU (baik karena deprecated maupun duplicate) akan dicatat di sistem. Catatan meliputi: SKU asli, SKU baru, waktu perubahan, dan user yang mengubah. Catatan ini akan terbawa sampai ke Invoice Ready sehingga bisa di-audit jika diperlukan.',
             ],
             [
                 'question' => 'Apa bedanya Draft Siap Kirim dengan Invoice Ready?',

@@ -15,6 +15,8 @@ class InvoiceReadyD extends InvoiceStagingD
         'line_number',
         'distributor_stock_keeping_unit',
         'principal_stock_keeping_unit',
+        'original_sku',
+        'sku_change_note',
         'product_name',
         'unit',
         'unit_quantity',

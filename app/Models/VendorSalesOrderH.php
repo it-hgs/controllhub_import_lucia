@@ -67,6 +67,7 @@ class VendorSalesOrderH extends Model
         // RCM Area (seperti di so_heads)
         'rec_areacode',
         'rec_comcode',
+        'preferred_unit_bisnis', // Unit bisnis (Heinz, Kraft, etc)
         // Validation
         'is_retailer_valid',
         'is_terms_valid',
@@ -102,6 +103,10 @@ class VendorSalesOrderH extends Model
         // Upload
         'upload_batch',
         'uploaded_at',
+        // Deprecated SKU (dari master SKU Replacement)
+        'has_deprecated_sku',
+        'deprecated_sku_count',
+        'deprecated_sku_details',
     ];
 
     protected $casts = [
@@ -136,6 +141,10 @@ class VendorSalesOrderH extends Model
         'sync_attempts' => 'integer',
         // Upload
         'uploaded_at' => 'datetime',
+        // Deprecated SKU
+        'has_deprecated_sku' => 'boolean',
+        'deprecated_sku_count' => 'integer',
+        'deprecated_sku_details' => 'array',
     ];
 
     // ==================== RELATIONSHIPS ====================

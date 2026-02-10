@@ -56,6 +56,26 @@ class ListSalesOrderHS extends ListRecords
     }
     
     /**
+     * Get retailer codes yang merupakan toko spesial (special_retail = 1)
+     */
+    protected function getSpecialRetailerCodes(): array
+    {
+        return Cache::remember('special_retailer_codes', 300, function () {
+            try {
+                return DB::connection('sqlsrv_tgu')
+                    ->table('tgu_ms_retailer')
+                    ->where('special_retail', 1)
+                    ->distinct()
+                    ->pluck('code')
+                    ->filter()
+                    ->toArray();
+            } catch (\Throwable $e) {
+                return [];
+            }
+        });
+    }
+    
+    /**
      * Get total gantungan amount untuk retailer codes yang ada di user's SO
      */
     protected function getTotalGantunganAmount(array $retailerCodes): float
@@ -83,6 +103,7 @@ class ListSalesOrderHS extends ListRecords
     {
         $userId = Auth::id();
         $gantunganRetailers = $this->getGantunganRetailerCodes();
+        $specialRetailers = $this->getSpecialRetailerCodes();
         
         // Get retailer codes dari SO user yang punya gantungan
         $userRetailersWithGantungan = [];
@@ -114,16 +135,23 @@ class ListSalesOrderHS extends ListRecords
                     ->whereDoesntHave('invoiceStaging')
                     ->count()),
             
-            'clean' => Tab::make('✅ Aman Dikirim')
+            'clean' => Tab::make('Aman Dikirim')
                 ->modifyQueryUsing(function (Builder $query) use ($gantunganRetailers) {
                     return $query->whereHas('header', function ($q) use ($gantunganRetailers) {
                         $q->where('is_stock_sufficient', true)
-                            ->where('is_business_name_valid', true)
                             ->where('is_retailer_valid', true)
                             ->where('is_sku_valid', true)
                             ->whereNotNull('rec_areacode')
-                            ->where('vendor_status', 'Closed');
+                            ->whereNotNull('validated_at')
+                            // Blocking: SO tidak duplikat
+                            ->where(function ($sub) {
+                                $sub->where('is_duplicate', false)
+                                    ->orWhereNull('is_duplicate');
+                            })
+                            // Blocking: Net value >= 55.000
+                            ->where('net_value', '>=', 55000);
                         
+                        // Blocking: Tidak ada gantungan
                         if (!empty($gantunganRetailers)) {
                             $q->whereNotIn('retailer_code', $gantunganRetailers);
                         }
@@ -131,17 +159,21 @@ class ListSalesOrderHS extends ListRecords
                 })
                 ->badge(VendorSalesOrderH::where('user_id', $userId)
                     ->where('is_stock_sufficient', true)
-                    ->where('is_business_name_valid', true)
                     ->where('is_retailer_valid', true)
                     ->where('is_sku_valid', true)
                     ->whereNotNull('rec_areacode')
-                    ->where('vendor_status', 'Closed')
+                    ->whereNotNull('validated_at')
+                    ->where(function ($sub) {
+                        $sub->where('is_duplicate', false)
+                            ->orWhereNull('is_duplicate');
+                    })
+                    ->where('net_value', '>=', 55000)
                     ->when(!empty($gantunganRetailers), fn ($q) => $q->whereNotIn('retailer_code', $gantunganRetailers))
                     ->count())
                 ->badgeColor('success')
                 ->icon('heroicon-o-shield-check'),
             
-            'has_gantungan' => Tab::make('⚠️ Ada Gantungan')
+            'has_gantungan' => Tab::make('Ada Gantungan')
                 ->modifyQueryUsing(function (Builder $query) use ($gantunganRetailers) {
                     if (empty($gantunganRetailers)) {
                         return $query->whereRaw('1 = 0');
@@ -152,7 +184,7 @@ class ListSalesOrderHS extends ListRecords
                 ->badgeColor('danger')
                 ->icon('heroicon-o-banknotes'),
             
-            'invalid_retailer' => Tab::make('❌ Toko Tidak Ada')
+            'invalid_retailer' => Tab::make('Toko Tidak Ada')
                 ->modifyQueryUsing(fn (Builder $query) => $query->whereHas('header', fn ($q) => $q->where('is_retailer_valid', false)))
                 ->badge(VendorSalesOrderH::where('user_id', $userId)
                     ->where('is_retailer_valid', false)
@@ -160,7 +192,7 @@ class ListSalesOrderHS extends ListRecords
                 ->badgeColor('danger')
                 ->icon('heroicon-o-building-storefront'),
             
-            'invalid_sku' => Tab::make('❌ SKU Tidak Ada')
+            'invalid_sku' => Tab::make('SKU Tidak Ada')
                 ->modifyQueryUsing(function (Builder $query) use ($userId) {
                     return $query->whereIn('vendor_sales_order_h_id', VendorSalesOrderD::query()
                         ->whereHas('header', fn ($q) => $q->where('user_id', $userId))
@@ -173,7 +205,7 @@ class ListSalesOrderHS extends ListRecords
                 ->badgeColor('danger')
                 ->icon('heroicon-o-cube'),
             
-            'stock_issue' => Tab::make('📦 Stock Kurang')
+            'stock_issue' => Tab::make('Stock Kurang')
                 ->modifyQueryUsing(function (Builder $query) use ($userId) {
                     return $query->whereIn('vendor_sales_order_h_id', VendorSalesOrderD::query()
                         ->whereHas('header', fn ($q) => $q->where('user_id', $userId))
@@ -186,7 +218,7 @@ class ListSalesOrderHS extends ListRecords
                 ->badgeColor('warning')
                 ->icon('heroicon-o-archive-box-x-mark'),
             
-            'duplicate_sku' => Tab::make('🔶 SKU Duplicate')
+            'duplicate_sku' => Tab::make('SKU Duplicate')
                 ->modifyQueryUsing(function (Builder $query) use ($userId) {
                     return $query->whereIn('vendor_sales_order_h_id', VendorSalesOrderD::query()
                         ->whereHas('header', fn ($q) => $q->where('user_id', $userId))
@@ -199,7 +231,20 @@ class ListSalesOrderHS extends ListRecords
                 ->badgeColor('warning')
                 ->icon('heroicon-o-document-duplicate'),
             
-            'qty_zero' => Tab::make('⚠️ Qty 0')
+            'deprecated_sku' => Tab::make('SKU Deprecated')
+                ->modifyQueryUsing(function (Builder $query) use ($userId) {
+                    return $query->whereIn('vendor_sales_order_h_id', VendorSalesOrderD::query()
+                        ->whereHas('header', fn ($q) => $q->where('user_id', $userId))
+                        ->where('is_deprecated_sku', true)
+                        ->select('vendor_sales_order_h_id'));
+                })
+                ->badge(VendorSalesOrderH::where('user_id', $userId)
+                    ->where('has_deprecated_sku', true)
+                    ->count())
+                ->badgeColor('warning')
+                ->icon('heroicon-o-arrow-path'),
+            
+            'qty_zero' => Tab::make('Qty 0')
                 ->modifyQueryUsing(function (Builder $query) use ($userId) {
                     return $query->whereIn('vendor_sales_order_h_id', VendorSalesOrderD::query()
                         ->whereHas('header', fn ($q) => $q->where('user_id', $userId))
@@ -211,6 +256,49 @@ class ListSalesOrderHS extends ListRecords
                     ->count())
                 ->badgeColor('warning')
                 ->icon('heroicon-o-exclamation-triangle'),
+            
+            'below_minimum' => Tab::make('< 55rb')
+                ->modifyQueryUsing(function (Builder $query) use ($userId) {
+                    return $query->whereHas('header', function ($q) use ($userId) {
+                        $q->where('user_id', $userId)
+                          ->where('net_value', '>', 0)
+                          ->where('net_value', '<', 55000);
+                    });
+                })
+                ->badge(VendorSalesOrderH::where('user_id', $userId)
+                    ->where('net_value', '>', 0)
+                    ->where('net_value', '<', 55000)
+                    ->count())
+                ->badgeColor('danger')
+                ->icon('heroicon-o-currency-dollar'),
+            
+            'so_duplicate' => Tab::make('SO Duplikat')
+                ->modifyQueryUsing(function (Builder $query) use ($userId) {
+                    return $query->whereHas('header', function ($q) use ($userId) {
+                        $q->where('user_id', $userId)
+                          ->where('is_duplicate', true);
+                    });
+                })
+                ->badge(VendorSalesOrderH::where('user_id', $userId)
+                    ->where('is_duplicate', true)
+                    ->count())
+                ->badgeColor('danger')
+                ->icon('heroicon-o-document-duplicate'),
+            
+            'special_retail' => Tab::make('Toko Spesial')
+                ->modifyQueryUsing(function (Builder $query) use ($specialRetailers) {
+                    if (empty($specialRetailers)) {
+                        return $query->whereRaw('1 = 0');
+                    }
+                    return $query->whereHas('header', fn ($q) => $q->whereIn('retailer_code', $specialRetailers));
+                })
+                ->badge(!empty($specialRetailers) 
+                    ? VendorSalesOrderH::where('user_id', $userId)
+                        ->whereIn('retailer_code', $specialRetailers)
+                        ->count()
+                    : 0)
+                ->badgeColor('info')
+                ->icon('heroicon-o-star'),
             
             // 'sent' => Tab::make('✓ Terkirim')
             //     ->modifyQueryUsing(fn (Builder $query) => $query->whereHas('header', fn ($q) => $q->whereHas('invoiceStaging', fn ($sq) => $sq->where('status', 'sent'))))

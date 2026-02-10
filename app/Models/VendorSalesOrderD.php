@@ -55,6 +55,15 @@ class VendorSalesOrderD extends Model
         'is_stock_available',
         'available_stock',
         'validation_message',
+        // Deprecated SKU
+        'is_deprecated_sku',
+        'replacement_sku',
+        'deprecated_sku_message',
+        // SKU Change tracking
+        'original_sku',
+        'sku_change_note',
+        'sku_changed_at',
+        'sku_changed_by',
     ];
 
     protected $casts = [
@@ -69,6 +78,10 @@ class VendorSalesOrderD extends Model
         'is_sku_valid' => 'boolean',
         'is_stock_available' => 'boolean',
         'available_stock' => 'decimal:3',
+        // Deprecated SKU
+        'is_deprecated_sku' => 'boolean',
+        // SKU Change tracking
+        'sku_changed_at' => 'datetime',
     ];
 
     // ==================== RELATIONSHIPS ====================

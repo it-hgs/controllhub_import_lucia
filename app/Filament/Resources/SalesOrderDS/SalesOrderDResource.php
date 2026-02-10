@@ -24,7 +24,9 @@ class SalesOrderDResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedListBullet;
     
-    protected static ?string $navigationLabel = 'Vendor SO Detail';
+    protected static ?string $modelLabel = 'Vendor SO Import Detail';
+    protected static ?string $pluralModelLabel = 'Vendor SO Import Detail';
+    protected static ?string $navigationLabel = 'Vendor SO Import Detail';
     
     protected static string|UnitEnum|null $navigationGroup = 'Vendor SO & Draft Ready';
     

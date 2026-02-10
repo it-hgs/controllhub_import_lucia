@@ -22,8 +22,10 @@ class InvoiceReadyHResource extends Resource
     protected static ?string $model = InvoiceReadyH::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedClipboardDocumentCheck;
-    
-    protected static ?string $navigationLabel = 'Invoice Ready Head';
+    protected static ?string $modelLabel = 'SO Siap kirim Heading';
+    protected static ?string $pluralModelLabel = 'SO Siap kirim Heading';
+    protected static ?string $navigationLabel = 'SO Siap kirim Heading';
+    protected static ?int $navigationSort = -89;
     
     protected static string|UnitEnum|null $navigationGroup = 'Vendor SO & Draft Ready';
 
@@ -53,9 +55,9 @@ class InvoiceReadyHResource extends Resource
     {
         return [
             'index' => ListInvoiceReadyHS::route('/'),
-            'create' => CreateInvoiceReadyH::route('/create'),
+            // 'create' => CreateInvoiceReadyH::route('/create'),
             'view' => ViewInvoiceReadyH::route('/{record}'),
-            'edit' => EditInvoiceReadyH::route('/{record}/edit'),
+            // 'edit' => EditInvoiceReadyH::route('/{record}/edit'),
         ];
     }
 }

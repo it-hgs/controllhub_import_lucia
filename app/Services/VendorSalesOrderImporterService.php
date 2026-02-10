@@ -254,7 +254,7 @@ class VendorSalesOrderImporterService
         ];
     }
 
-    public function importHeaderCsv(string $filePath, ?string $areaCode = null): array
+    public function importHeaderCsv(string $filePath, ?string $areaCode = null, ?string $unitBisnis = 'Heinz'): array
     {
         $imported = 0;
         $updated = 0;
@@ -355,6 +355,11 @@ class VendorSalesOrderImporterService
                     if (!empty($areaCode) && empty($record->rec_areacode)) {
                         $record->rec_areacode = $areaCode;
                         $record->rec_comcode = $comCode;
+                    }
+
+                    // Set unit bisnis dari parameter atau default Heinz
+                    if (empty($record->preferred_unit_bisnis)) {
+                        $record->preferred_unit_bisnis = $unitBisnis ?? 'Heinz';
                     }
 
                     if (empty($record->upload_batch)) {

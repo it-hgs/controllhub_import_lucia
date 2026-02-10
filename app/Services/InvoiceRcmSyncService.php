@@ -112,10 +112,11 @@ class InvoiceRcmSyncService
             'rec_status' => '1', // Active
             
             // Type & Identification
-            'type' => 'DOME_INVOICE',
+            'type' => $staging->type ?? 'DOME_INVOICE',
             'invimp_code' => $staging->invimp_code,
             'invoice_number' => $staging->invoice_number,
-            'sales_order_number' => $staging->sales_order_number,
+            // 'sales_order_number' => $staging->sales_order_number,
+            'sales_order_number' => 'NONE',
             
             // Retailer
             'retailer_code' => $staging->retailer_code,
@@ -125,11 +126,11 @@ class InvoiceRcmSyncService
             'billing_retailer_code' => $staging->retailer_code,
             'billing_retailer_name' => $staging->business_name,
             
-            // Sales representative from compare
-            'sales_representative_code' => $compare->sales_representative_code ?? null,
+            // Sales representative - from staging first, then compare as fallback
+            'sales_representative_code' => $staging->sales_representative_code ?? $compare->sales_representative_code ?? null, 
             
-            // Terms from compare
-            'terms' => $compare->terms ?? 0,
+            // Terms - from staging first, then compare as fallback
+            'terms' => $staging->terms ?? $compare->terms ?? 0,
             
             // Dates
             'sales_order_date' => $staging->header_order_date,
@@ -303,7 +304,7 @@ class InvoiceRcmSyncService
                 // RCM Metadata
                 'rec_comcode' => $staging->rec_comcode,
                 'rec_areacode' => $staging->rec_areacode,
-                'type' => 'DOME_INVOICE',
+                'type' => $staging->type ?? 'DOME_INVOICE',
                 
                 // Identification
                 'invimp_code' => $staging->invimp_code,
