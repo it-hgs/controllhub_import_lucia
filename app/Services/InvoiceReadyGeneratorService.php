@@ -228,7 +228,7 @@ class InvoiceReadyGeneratorService
                 'original_sku' => $detail->original_sku, // SKU asli sebelum diubah
                 'sku_change_note' => $detail->sku_change_note, // Catatan perubahan SKU
                 'product_name' => $detail->product_name,
-                'unit' => 'CTN',
+                'unit' => $detail->unit ?? 'PCS',
 
                 'unit_quantity' => $detail->unit_quantity,
                 'eaches_quantity' => (string) $detail->unit_quantity,

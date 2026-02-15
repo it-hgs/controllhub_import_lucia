@@ -309,6 +309,7 @@ class DirectStockQueryService
             ->select("
                 SELECT 
                     product_code,
+                    MAX(product_name) as product_name,
                     area_code,
                     MAX(area_name) as area_name,
                     SUM(Stock_akhir) as current_stock,
@@ -318,6 +319,7 @@ class DirectStockQueryService
                     -- Hanya rack fisik (exclude Transit)
                     SELECT 
                         racksku.ms_product_business_order_code as product_code,
+                        oproduct.SKU_description as product_name,
                         racksku.rec_areacode as area_code,
                         racksku.rec_comcode as area_name,
                         racksku.ms_rack_code as rack_code,
@@ -1122,5 +1124,282 @@ class DirectStockQueryService
                 GROUP BY sub.ms_product_business_order_code, sub.rec_comcode, p.SKU_description
                 ORDER BY MIN(sub.exp_date_in) ASC
             ");
+    }
+    
+    /**
+     * Get stock detail per rack grouped by unit bisnis
+     * Shows stock_akhir for each rack location categorized by business unit
+     * 
+     * @param string $sku SKU code (ms_product_business_order_code)
+     * @param string $areaCode Area code (rec_areacode)
+     * @return Collection
+     */
+    public function getStockByRackAndBisnis(string $sku, string $areaCode): Collection
+    {
+        $skuEscaped = str_replace("'", "''", $sku);
+        $areaEscaped = str_replace("'", "''", $areaCode);
+        
+        return collect(DB::connection('sqlsrv_tgu')
+            ->select("
+                SELECT 
+                    rack_code,
+                    bisnis_code,
+                    stock,
+                    last_updated,
+                    (
+                        SELECT TOP 1 p.SKU_description 
+                        FROM tgu_ms_product_Business p 
+                        WHERE p.SKU_Business = '{$skuEscaped}'
+                    ) as product_name
+                FROM (
+                    SELECT
+                        rack.ms_rack_code as rack_code,
+                        rack.unit_bisnis as bisnis_code,
+                        rack.Stock_akhir as stock,
+                        rack.rec_datecreated as last_updated,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY rack.ms_rack_code
+                            ORDER BY rack.rec_datecreated DESC, rack.rec_dateupdate DESC
+                        ) AS RN
+                    FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
+                    INNER JOIN tgu_ms_rack_internal ri 
+                        ON rack.ms_rack_code = ri.rack_internal_code
+                        AND ri.rack_active != 0
+                        AND ri.rack_branch = '{$areaEscaped}'
+                    WHERE rack.rec_status = '1'
+                      AND rack.ms_product_business_order_code = '{$skuEscaped}'
+                      AND rack.rec_areacode = '{$areaEscaped}'
+                      AND rack.ms_rack_code NOT LIKE '%Transit%'
+                ) sub
+                WHERE sub.RN = 1
+                  AND sub.stock > 0
+                ORDER BY bisnis_code, rack_code
+            "));
+    }
+    
+    /**
+     * Get summary of stock grouped by unit bisnis (business code)
+     * 
+     * @param string $sku SKU code
+     * @param string $areaCode Area code
+     * @return Collection
+     */
+    public function getStockSummaryByBisnis(string $sku, string $areaCode): Collection
+    {
+        $skuEscaped = str_replace("'", "''", $sku);
+        $areaEscaped = str_replace("'", "''", $areaCode);
+        
+        return collect(DB::connection('sqlsrv_tgu')
+            ->select("
+                SELECT 
+                    bisnis_code,
+                    (
+                        SELECT TOP 1 p.SKU_description 
+                        FROM tgu_ms_product_Business p 
+                        WHERE p.SKU_Business = '{$skuEscaped}'
+                    ) as product_name,
+                    SUM(stock) as total_stock,
+                    COUNT(*) as rack_count,
+                    MAX(last_updated) as last_updated
+                FROM (
+                    SELECT
+                        rack.ms_rack_code as rack_code,
+                        rack.unit_bisnis as bisnis_code,
+                        rack.Stock_akhir as stock,
+                        rack.rec_datecreated as last_updated,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY rack.ms_rack_code
+                            ORDER BY rack.rec_datecreated DESC, rack.rec_dateupdate DESC
+                        ) AS RN
+                    FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
+                    INNER JOIN tgu_ms_rack_internal ri 
+                        ON rack.ms_rack_code = ri.rack_internal_code
+                        AND ri.rack_active != 0
+                        AND ri.rack_branch = '{$areaEscaped}'
+                    WHERE rack.rec_status = '1'
+                      AND rack.ms_product_business_order_code = '{$skuEscaped}'
+                      AND rack.rec_areacode = '{$areaEscaped}'
+                      AND rack.ms_rack_code NOT LIKE '%Transit%'
+                ) sub
+                WHERE sub.RN = 1
+                  AND sub.stock > 0
+                GROUP BY bisnis_code
+                ORDER BY bisnis_code
+            "));
+    }
+    
+    /**
+     * Get SKU movement tracking summary per day/period
+     * Shows total in, out, and net change per date
+     * 
+     * @param string $sku SKU code
+     * @param string|null $areaCode Area code filter
+     * @param string|null $startDate Start date (Y-m-d)
+     * @param string|null $endDate End date (Y-m-d)
+     * @return Collection
+     */
+    public function getSkuMovementTracking(string $sku, ?string $areaCode = null, ?string $startDate = null, ?string $endDate = null): Collection
+    {
+        $skuEscaped = str_replace("'", "''", $sku);
+        
+        $filters = ["rack.rec_status = '1'", "rack.ms_product_business_order_code = '{$skuEscaped}'"];
+        
+        if ($areaCode) {
+            $areaEscaped = str_replace("'", "''", $areaCode);
+            $filters[] = "rack.rec_areacode = '{$areaEscaped}'";
+        }
+        
+        if ($startDate) {
+            $filters[] = "CAST(rack.rec_datecreated AS DATE) >= '{$startDate}'";
+        }
+        
+        if ($endDate) {
+            $filters[] = "CAST(rack.rec_datecreated AS DATE) <= '{$endDate}'";
+        }
+        
+        $whereClause = implode(' AND ', $filters);
+        
+        return collect(DB::connection('sqlsrv_tgu')
+            ->select("
+                SELECT 
+                    CAST(rack.rec_datecreated AS DATE) as movement_date,
+                    SUM(ISNULL(rack.Qty_in, 0)) as total_in,
+                    SUM(ISNULL(rack.Qty_out, 0)) as total_out,
+                    SUM(ISNULL(rack.Qty_in, 0)) - SUM(ISNULL(rack.Qty_out, 0)) as net_change,
+                    COUNT(*) as transaction_count
+                FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
+                WHERE {$whereClause}
+                GROUP BY CAST(rack.rec_datecreated AS DATE)
+                ORDER BY movement_date DESC
+            "));
+    }
+    
+    /**
+     * Get SKU movement detail transactions
+     * 
+     * @param string $sku SKU code
+     * @param string|null $areaCode Area code filter
+     * @param string|null $startDate Start date
+     * @param string|null $endDate End date
+     * @param int $limit
+     * @return Collection
+     */
+    public function getSkuMovementDetail(string $sku, ?string $areaCode = null, ?string $startDate = null, ?string $endDate = null, int $limit = 500): Collection
+    {
+        $skuEscaped = str_replace("'", "''", $sku);
+        
+        $filters = ["rack.rec_status = '1'", "rack.ms_product_business_order_code = '{$skuEscaped}'"];
+        
+        if ($areaCode) {
+            $areaEscaped = str_replace("'", "''", $areaCode);
+            $filters[] = "rack.rec_areacode = '{$areaEscaped}'";
+        }
+        
+        if ($startDate) {
+            $filters[] = "CAST(rack.rec_datecreated AS DATE) >= '{$startDate}'";
+        }
+        
+        if ($endDate) {
+            $filters[] = "CAST(rack.rec_datecreated AS DATE) <= '{$endDate}'";
+        }
+        
+        $whereClause = implode(' AND ', $filters);
+        
+        return collect(DB::connection('sqlsrv_tgu')
+            ->select("
+                SELECT TOP {$limit}
+                    rack.rec_datecreated as transaction_date,
+                    rack.rec_areacode as area_code,
+                    rack.ms_rack_code as rack_code,
+                    rack.unit_bisnis as bisnis_code,
+                    ISNULL(rack.Qty_in, 0) as qty_in,
+                    ISNULL(rack.Qty_out, 0) as qty_out,
+                    rack.Stock_akhir as stock_after,
+                    rack.main_type_transaksi as trans_type,
+                    rack.rec_trans_id as ref_code,
+                    CASE 
+                        WHEN rack.main_type_transaksi IN ('From Supplier', 'INV_IN_SUPP', 'INV_IN_SUPP_INTO_RACK') 
+                            THEN 'STOCK_IN'
+                        WHEN rack.main_type_transaksi IN ('PICKING_LIST', 'Inventory Out', 'To Toko') 
+                            THEN 'STOCK_OUT'
+                        WHEN rack.main_type_transaksi LIKE '%RETURN%' OR rack.main_type_transaksi LIKE '%Retur%'
+                            THEN 'RETURN'
+                        WHEN rack.main_type_transaksi LIKE 'ADJ%' 
+                            THEN 'ADJUSTMENT'
+                        WHEN rack.main_type_transaksi LIKE '%MUTASI%' AND rack.main_type_transaksi LIKE '%GUDANG%'
+                            THEN 'TRANSIT'
+                        WHEN rack.main_type_transaksi LIKE '%Transit%' OR rack.main_type_transaksi LIKE '%TRANSIT%'
+                            THEN 'TRANSIT'
+                        ELSE 'OTHER'
+                    END as movement_type
+                FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
+                WHERE {$whereClause}
+                ORDER BY rack.rec_datecreated DESC
+            "));
+    }
+    
+    /**
+     * Get SKU movement summary totals
+     * 
+     * @param string $sku SKU code
+     * @param string|null $areaCode Area code filter
+     * @param string|null $startDate Start date
+     * @param string|null $endDate End date
+     * @return object|null
+     */
+    public function getSkuMovementSummary(string $sku, ?string $areaCode = null, ?string $startDate = null, ?string $endDate = null): ?object
+    {
+        $skuEscaped = str_replace("'", "''", $sku);
+        
+        $filters = ["rack.rec_status = '1'", "rack.ms_product_business_order_code = '{$skuEscaped}'"];
+        
+        if ($areaCode) {
+            $areaEscaped = str_replace("'", "''", $areaCode);
+            $filters[] = "rack.rec_areacode = '{$areaEscaped}'";
+        }
+        
+        if ($startDate) {
+            $filters[] = "CAST(rack.rec_datecreated AS DATE) >= '{$startDate}'";
+        }
+        
+        if ($endDate) {
+            $filters[] = "CAST(rack.rec_datecreated AS DATE) <= '{$endDate}'";
+        }
+        
+        $whereClause = implode(' AND ', $filters);
+        
+        return DB::connection('sqlsrv_tgu')
+            ->selectOne("
+                SELECT 
+                    SUM(ISNULL(rack.Qty_in, 0)) as total_in,
+                    SUM(ISNULL(rack.Qty_out, 0)) as total_out,
+                    SUM(ISNULL(rack.Qty_in, 0)) - SUM(ISNULL(rack.Qty_out, 0)) as net_change,
+                    COUNT(*) as transaction_count,
+                    COUNT(DISTINCT CAST(rack.rec_datecreated AS DATE)) as active_days,
+                    MIN(rack.rec_datecreated) as first_transaction,
+                    MAX(rack.rec_datecreated) as last_transaction
+                FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
+                WHERE {$whereClause}
+            ");
+    }
+    
+    /**
+     * Get product name from RCM database
+     * 
+     * @param string $sku SKU code
+     * @return string|null
+     */
+    public function getProductName(string $sku): ?string
+    {
+        $skuEscaped = str_replace("'", "''", $sku);
+        
+        $result = DB::connection('sqlsrv_tgu')
+            ->selectOne("
+                SELECT TOP 1 SKU_description as product_name 
+                FROM tgu_ms_product_Business 
+                WHERE SKU_Business = '{$skuEscaped}'
+            ");
+            
+        return $result?->product_name;
     }
 }

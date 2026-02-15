@@ -386,6 +386,11 @@ class VendorSalesOrderHImporter extends Importer
             $this->record->upload_batch = 'BATCH-' . now()->format('YmdHis') . '-' . Auth::id();
         }
 
+        // Set import filename for tracking
+        if (empty($this->record->import_filename) && $this->import) {
+            $this->record->import_filename = $this->import->file_name;
+        }
+
         // Set default payment_method berdasarkan terms jika belum ada
         if ($this->record->payment_method === null) {
             $terms = $this->record->terms ?? 0;

@@ -93,6 +93,15 @@ class SalesOrderHInfolist
                             ->label('Batch Import')
                             ->placeholder('-')
                             ->columnSpan(1),
+                        
+                        TextEntry::make('import_filename')
+                            ->label('File Import')
+                            ->placeholder('Manual Entry')
+                            ->icon('heroicon-o-document-arrow-up')
+                            ->badge()
+                            ->color('info')
+                            ->copyable()
+                            ->columnSpan(2),
                     ]),
 
                 // =====================================================

@@ -16,7 +16,8 @@ class SoTracking extends Page
     protected Width|string|null $maxContentWidth = Width::Full;
     protected static ?string $navigationLabel = 'SO Tracking';
     protected static ?string $title = 'SO Tracking';
-    protected static string|UnitEnum|null $navigationGroup = 'Warehouse';
+    protected static string|UnitEnum|null $navigationGroup = 'Vendor SO & Draft Ready';
+    
     protected static ?int $navigationSort = 50;
 
     public ?string $soNumber = null;
@@ -80,6 +81,7 @@ class SoTracking extends Page
                 'inv.site_code',
                 'inv.rec_areacode',
                 'inv.net_value',
+                'inv.client',
                 'inv.rec_datecreated',
                 'inv.rec_dateupdate',
             ])
@@ -90,9 +92,13 @@ class SoTracking extends Page
         }
 
         // Get Invoice Details with Product Names
+        $client = $invoice->client ?? 'Heinz';
         $details = DB::connection('sqlsrv_tgu')
             ->table('tgu_tr_invoice_d_import as d')
-            ->leftJoin('tgu_ms_product_Business as p', 'd.distributor_stock_keeping_unit', '=', 'p.SKU_Business')
+            ->leftJoin('tgu_ms_product_Business as p', function($join) use ($client) {
+                $join->on('d.distributor_stock_keeping_unit', '=', 'p.SKU_Business')
+                     ->where('p.Business', '=', $client);
+            })
             ->where('d.invimp_code', $invoice->invimp_code)
             ->select([
                 'd.line_number',
@@ -151,7 +157,7 @@ class SoTracking extends Page
         }
 
         // Get Return Data (DPC Close) - Barang yang balik
-        $returns = [];
+        $returns = collect();
         $returnSummary = null;
         
         // Cari return dari BKB inv_out_code (fokus pada req_socode match, tidak wajib BTBRV)

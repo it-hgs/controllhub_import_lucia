@@ -33,8 +33,13 @@ class StockRealtime extends Page
     #[Url]
     public int $perPage = 25;
     
-    public function getStockData(): LengthAwarePaginator
+    public function getStockData(): ?LengthAwarePaginator
     {
+        // Require area filter to prevent full table scan (5.7M+ rows)
+        if (empty($this->areaFilter)) {
+            return null;
+        }
+        
         $service = new DirectStockQueryService();
         
         $page = $this->getPage();
@@ -56,6 +61,14 @@ class StockRealtime extends Page
             $page,
             ['path' => request()->url()]
         );
+    }
+    
+    /**
+     * Check if area is selected (required for performance)
+     */
+    public function isAreaSelected(): bool
+    {
+        return !empty($this->areaFilter);
     }
     
     public function getAreaOptions(): array
@@ -92,6 +105,14 @@ class StockRealtime extends Page
     public function viewDetail(string $sku, string $areaCode): void
     {
         $this->redirect(route('filament.admin.pages.stock-detail', [
+            'sku' => $sku,
+            'area' => $areaCode,
+        ]));
+    }
+    
+    public function viewRackDetail(string $sku, string $areaCode): void
+    {
+        $this->redirect(route('filament.admin.pages.stock-rack-detail', [
             'sku' => $sku,
             'area' => $areaCode,
         ]));

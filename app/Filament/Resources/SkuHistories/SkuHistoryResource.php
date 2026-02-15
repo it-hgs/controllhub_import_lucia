@@ -22,11 +22,11 @@ class SkuHistoryResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
 
-    protected static ?string $navigationLabel = 'SKU History';
+    protected static ?string $navigationLabel = 'COGS Check History';
 
-    protected static ?string $modelLabel = 'SKU History';
+    protected static ?string $modelLabel = 'COGS Check History';
 
-    protected static ?string $pluralModelLabel = 'SKU Histories';
+    protected static ?string $pluralModelLabel = 'COGS Check Histories';
 
     public static function form(Schema $schema): Schema
     {

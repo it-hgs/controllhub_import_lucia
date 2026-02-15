@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use Filament\Actions\Action;
 use Filament\Pages\Page;
 use Filament\Support\Enums\Width;
 
@@ -17,6 +18,18 @@ class TutorialImport extends Page
     public function getView(): string
     {
         return 'filament.pages.tutorial-import';
+    }
+    
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('downloadPdf')
+                ->label('Download Panduan PDF')
+                ->icon('heroicon-o-arrow-down-tray')
+                ->color('success')
+                ->url(asset('assets/docs/Panduan DOME IMPORT.pdf'))
+                ->openUrlInNewTab(),
+        ];
     }
 
     /**
@@ -52,18 +65,24 @@ class TutorialImport extends Page
                 'icon' => 'heroicon-o-shield-check',
                 'color' => 'info',
                 'details' => [
-                    'Setelah import, sistem otomatis melakukan validasi:',
-                    '✅ Cek kode toko apakah terdaftar',
-                    '✅ Cek kode SKU apakah valid',
-                    '✅ Cek ketersediaan stock',
-                    '✅ Cek apakah toko punya gantungan',
-                    '✅ Cek SO duplikat/double',
-                    '✅ Cek SKU duplicate (produk sama tapi SKU beda)',
-                    '✅ Cek SKU deprecated/tidak aktif (ada pengganti)',
+                    'Setelah import, klik tombol <strong>"Validasi Lengkap"</strong> untuk melakukan pengecekan:',
+                    '[OK] Cek kode toko apakah terdaftar di master retailer',
+                    '[OK] Cek kode SKU apakah valid di master produk',
+                    '[OK] Cek ketersediaan stock di gudang',
+                    '[OK] Cek apakah toko punya gantungan (dicek langsung ke database RCM)',
+                    '[OK] Cek SO duplikat/double',
+                    '[OK] Cek SKU duplicate (produk sama tapi SKU beda)',
+                    '[OK] Cek SKU deprecated/tidak aktif (ada pengganti)',
+                    '[OK] Cek nilai pesanan minimal Rp 55.000',
+                    '<hr class="my-2">',
+                    'Validasi hanya dijalankan pada SO dengan status <code>PENDING</code> (belum di-generate)',
+                    'Notifikasi "X OK (Aman Dikirim)" akan sesuai dengan badge tab "Aman Dikirim"',
                 ],
                 'tips' => [
-                    'Validasi berjalan otomatis, tidak perlu action dari user',
-                    'Proses validasi memakan waktu beberapa detik',
+                    'Klik tombol "Validasi Lengkap" setelah import dan set area',
+                    'Validasi memakan waktu beberapa detik tergantung jumlah SO',
+                    'Gantungan dicek real-time berdasarkan retailer_code ke database RCM',
+                    'SO dengan invoice_status selain PENDING tidak akan divalidasi',
                 ],
             ],
             [
@@ -75,19 +94,20 @@ class TutorialImport extends Page
                 'details' => [
                     'Buka menu <strong>Vendor SO → List Vendor SO</strong>',
                     'Gunakan tab filter untuk melihat status data:',
-                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">Kode SKU Salah</span> - SKU tidak ada di master, hubungi IT untuk tambah SKU',
-                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-yellow-100 text-yellow-800">Stock Kurang</span> - Stok tidak mencukupi, koordinasi dengan gudang',
-                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">Toko Tidak Ada</span> - Kode toko tidak valid, hubungi sales admin',
-                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">SO Duplikat</span> - SO sudah pernah diimport, TIDAK BISA dikirim',
-                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">Gantungan (AR)</span> - Toko punya hutang, TIDAK BISA dikirim sampai lunas',
-                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">Order &lt; 55rb</span> - Total pesanan dibawah minimum, TIDAK BISA dikirim',
-                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-yellow-100 text-yellow-800">SKU Duplicate</span> - Produk sama diorder dengan SKU berbeda, klik SKU kuning untuk perbaiki',
-                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-orange-100 text-orange-800">SKU Deprecated</span> - SKU sudah tidak aktif/digantikan, klik tombol "Ganti SKU" untuk otomatis ganti ke SKU baru',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">[BLOCKING] Kode SKU Salah</span> - SKU tidak ada di master, hubungi IT untuk tambah SKU',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-yellow-100 text-yellow-800">[BLOCKING] Stock Kurang</span> - Stok tidak mencukupi, koordinasi dengan gudang',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">[BLOCKING] Toko Tidak Ada</span> - Kode toko tidak valid, hubungi sales admin',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">[BLOCKING] SO Duplikat</span> - SO sudah pernah diimport, TIDAK BISA dikirim',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">[BLOCKING] Gantungan (AR)</span> - Toko punya hutang (invoice tahun >= 2022 belum lunas), TIDAK BISA dikirim sampai lunas',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-red-100 text-red-800">[BLOCKING] Order &lt; 55rb</span> - Total pesanan dibawah minimum, TIDAK BISA dikirim',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-orange-100 text-orange-800">[BLOCKING] SKU Deprecated</span> - SKU sudah tidak aktif/digantikan, klik tombol "Ganti SKU" untuk otomatis ganti ke SKU baru',
+                    '<span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-yellow-100 text-yellow-800">[WARNING] SKU Duplicate</span> - Produk sama diorder dengan SKU berbeda, klik SKU kuning untuk perbaiki (tidak blocking)',
                 ],
                 'tips' => [
-                    'Prioritaskan penanganan error SKU dan Toko karena bersifat blocking',
-                    'SO Duplikat, Gantungan, dan Order < 55rb akan di-BLOCK saat generate invoice',
-                    'Stock kurang bisa dikomunikasikan dengan vendor untuk adjustment',
+                    'Prioritaskan penanganan error SKU dan Toko karena bersifat BLOCKING',
+                    'SO Duplikat, Gantungan, Order < 55rb, dan SKU Deprecated akan di-BLOCK saat generate invoice',
+                    'SKU Duplicate hanya WARNING, tidak menghalangi generate invoice',
+                    'Gantungan dicek langsung dari database RCM (invoice tahun >= 2022 yang belum ada pembayaran)',
                 ],
             ],
             [
@@ -97,16 +117,31 @@ class TutorialImport extends Page
                 'icon' => 'heroicon-o-clipboard-document-check',
                 'color' => 'success',
                 'details' => [
-                    'Filter data SO dengan status <span class="text-green-600">✅ Aman Dikirim</span>',
+                    'Filter data SO dengan tab <span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-green-100 text-green-800">Aman Dikirim</span>',
+                    '<strong>Persyaratan SO Masuk Tab "Aman Dikirim" (Kriteria BLOCKING):</strong>',
+                    '[OK] Area sudah dipilih (<code>rec_areacode</code> tidak kosong)',
+                    '[OK] Sudah divalidasi (klik tombol "Validasi Lengkap" terlebih dahulu - <code>validated_at</code> tidak kosong)',
+                    '[OK] Belum pernah di-generate invoice (<code>invoice_status = PENDING</code>)',
+                    '[OK] Net Value minimal <strong>Rp 55.000</strong>',
+                    '[OK] <span class="text-red-600 font-bold">TIDAK ada Gantungan/AR</span> - Dicek langsung ke database RCM (invoice tahun >= 2022 yang belum lunas)',
+                    '[OK] <span class="text-red-600 font-bold">TIDAK duplikat</span> dengan SO lain (<code>is_duplicate != true</code>)',
+                    '[OK] <span class="text-red-600 font-bold">TIDAK ada SKU Deprecated</span> (<code>has_deprecated_sku != true</code>)',
+                    '[OK] Toko valid (<code>is_retailer_valid != false</code>)',
+                    '[OK] SKU valid (<code>is_sku_valid != false</code>)',
+                    '[OK] Stock cukup (<code>is_stock_sufficient != false</code>)',
+                    '<hr class="my-2">',
                     'Centang SO yang ingin diproses',
-                    'Klik tombol <strong>Kirim ke Draft Siap Kirim</strong>',
-                    'Data akan pindah ke halaman <strong>Invoice Ready</strong>',
-                    'Status SO akan berubah menjadi "draft ready"',
+                    'Klik tombol <strong>Generate Ready (Draft Siap Kirim)</strong>',
+                    'Data akan pindah ke halaman <strong>SO Siap kirim Heading</strong>',
+                    'Status SO akan berubah menjadi "GENERATED"',
                 ],
                 'tips' => [
-                    'Hanya SO yang lolos validasi yang bisa dipilih',
-                    'Bisa memilih sebagian atau semua SO yang valid',
-                    'SO yang belum dipilih tetap ada di daftar Vendor SO',
+                    '<strong>Notifikasi "X OK (Aman Dikirim)" akan SAMA dengan badge tab "Aman Dikirim"</strong>',
+                    'Tombol "Validasi Lengkap" hanya memvalidasi SO dengan status PENDING (belum di-generate)',
+                    'Gantungan dicek secara real-time ke database RCM berdasarkan <code>retailer_code</code>',
+                    'Duplicate SKU hanya WARNING, TIDAK blocking kecuali SKU deprecated',
+                    'Jika notifikasi dan badge tidak match, lakukan refresh halaman',
+                    'Bisa memilih sebagian atau semua SO di tab Aman Dikirim',
                 ],
             ],
             [
@@ -133,20 +168,20 @@ class TutorialImport extends Page
             ],
             [
                 'number' => 6,
-                'title' => 'Kirim ke SQL Server RCM',
+                'title' => 'Kirim ke RCM',
                 'description' => 'Kirim data yang sudah di-lock ke database RCM',
                 'icon' => 'heroicon-o-paper-airplane',
                 'color' => 'success',
                 'details' => [
                     'Pilih invoice yang sudah <strong>di-lock</strong>',
                     'Klik tombol <strong>Kirim ke RCM</strong>',
-                    'Sistem akan mengirim data ke SQL Server RCM',
+                    'Sistem akan mengirim data ke RCM',
                     'Tunggu proses pengiriman selesai',
                     'Status akan berubah menjadi <span class="text-green-600">✅ Terkirim</span>',
                     'Invoice akan pindah ke history/log terkirim',
                 ],
                 'tips' => [
-                    'Pastikan koneksi ke SQL Server stabil',
+                    'Pastikan koneksi pengiriman ke RCM stabil',
                     'Proses pengiriman berjalan secara batch untuk efisiensi',
                     'Jika gagal, cek error message dan coba kirim ulang',
                     'Data yang terkirim bisa dilihat di menu History/Log',

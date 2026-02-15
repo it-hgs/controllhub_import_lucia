@@ -6,9 +6,9 @@
     @apply z-10
 } */
 .fi-no-database .fi-no-notification-unread-ctn::before {
-    @apply bg-white dark:bg-gray-800 -z-10 inset-1 rounded-[calc(var(--radius-2xl)-var(--spacing))]  border border-gray-300  w-[calc(100%-0.5rem)] h-[calc(100%-0.5rem)] ;
+    
 }
 
 .fi-no-database .fi-no-notification-unread-ctn {
-    @apply relative z-0 mx-3 my-1.5 border border-gray-300 bg-gray-50 dark:bg-gray-800 rounded-2xl dark:border-gray-700 dark:before:bg-gray-800 dark:before:border-gray-700;
+    
 }

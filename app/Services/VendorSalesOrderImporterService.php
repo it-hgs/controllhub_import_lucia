@@ -254,11 +254,16 @@ class VendorSalesOrderImporterService
         ];
     }
 
-    public function importHeaderCsv(string $filePath, ?string $areaCode = null, ?string $unitBisnis = 'Heinz'): array
+    public function importHeaderCsv(string $filePath, ?string $areaCode = null, ?string $unitBisnis = 'Heinz', ?string $filename = null): array
     {
         $imported = 0;
         $updated = 0;
         $errors = [];
+        
+        // Extract filename from path if not provided
+        if (empty($filename)) {
+            $filename = basename($filePath);
+        }
 
         try {
             $file = fopen($filePath, 'r');
@@ -368,6 +373,11 @@ class VendorSalesOrderImporterService
                     if (empty($record->uploaded_at)) {
                         $record->uploaded_at = now();
                     }
+                    
+                    // Set import filename if not already set
+                    if (empty($record->import_filename) && !empty($filename)) {
+                        $record->import_filename = $filename;
+                    }
 
                     $isNew = !$record->exists;
                     $record->save();
@@ -412,11 +422,16 @@ class VendorSalesOrderImporterService
         }
     }
 
-    public function importDetailCsv(string $filePath): array
+    public function importDetailCsv(string $filePath, ?string $filename = null): array
     {
         $imported = 0;
         $updated = 0;
         $errors = [];
+        
+        // Extract filename from path if not provided
+        if (empty($filename)) {
+            $filename = basename($filePath);
+        }
 
         try {
             $file = fopen($filePath, 'r');
@@ -493,6 +508,11 @@ class VendorSalesOrderImporterService
                         'line_net_value' => $this->parseNumericValue($this->getMappedValue($data, $mapping['line_net_value'])),
                         'vendor_last_updated_at' => $this->parseDateTime($this->getMappedValue($data, $mapping['vendor_last_updated_at'])),
                     ]);
+                    
+                    // Set import filename if not already set
+                    if (empty($record->import_filename) && !empty($filename)) {
+                        $record->import_filename = $filename;
+                    }
 
                     $isNew = !$record->exists;
                     $record->save();

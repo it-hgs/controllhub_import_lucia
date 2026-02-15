@@ -23,9 +23,10 @@ class InvoiceReadyDResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedQueueList;
     
-    protected static ?string $navigationLabel = 'Invoice Ready Detail';
+    protected static ?string $navigationLabel = '2.2 Invoice Ready Detail';
     
     protected static string|UnitEnum|null $navigationGroup = 'Vendor SO & Draft Ready';
+    protected static ?int $navigationSort = -3;
 
     public static function form(Schema $schema): Schema
     {

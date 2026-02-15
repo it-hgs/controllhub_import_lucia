@@ -32,11 +32,6 @@
                 <div class="font-medium">Mulai Import</div>
                 <div class="text-sm text-gray-500">Vendor SO</div>
             </a>
-            <a href="{{ route('filament.admin.pages.export-gantungan') }}" class="block p-4 bg-white dark:bg-gray-800 rounded-lg shadow hover:shadow-md transition border border-gray-200 dark:border-gray-700">
-                <x-heroicon-o-arrow-down-tray class="w-6 h-6 text-info-600 mb-2" />
-                <div class="font-medium">Export CSV</div>
-                <div class="text-sm text-gray-500">Download data</div>
-            </a>
         </div>
 
         {{-- Steps Section --}}
@@ -112,7 +107,7 @@
                             <x-heroicon-o-arrow-up-tray class="w-8 h-8 text-primary-600" />
                         </div>
                         <div class="text-xs mt-2 text-center font-medium">Import CSV</div>
-                        <div class="text-xs text-gray-500">H + D</div>
+                        <div class="text-xs text-gray-500">Heading + Details</div>
                     </div>
                     
                     <x-heroicon-o-arrow-right class="w-6 h-6 text-gray-400 flex-shrink-0" />

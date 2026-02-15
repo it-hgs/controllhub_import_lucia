@@ -102,6 +102,7 @@ class VendorSalesOrderH extends Model
         'sync_attempts',
         // Upload
         'upload_batch',
+        'import_filename',
         'uploaded_at',
         // Deprecated SKU (dari master SKU Replacement)
         'has_deprecated_sku',

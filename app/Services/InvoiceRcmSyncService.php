@@ -115,8 +115,8 @@ class InvoiceRcmSyncService
             'type' => $staging->type ?? 'DOME_INVOICE',
             'invimp_code' => $staging->invimp_code,
             'invoice_number' => $staging->invoice_number,
-            // 'sales_order_number' => $staging->sales_order_number,
-            'sales_order_number' => 'NONE',
+            'sales_order_number' => $staging->sales_order_number,
+            // 'sales_order_number' => 'NONE',
             
             // Retailer
             'retailer_code' => $staging->retailer_code,
@@ -158,8 +158,12 @@ class InvoiceRcmSyncService
             'Dispatch_to' => 'NONE',
             'Kulier' => 'NONE',
             
-            // Remarks (can be empty or from compare)
-            'remarks' => null,
+            // Van EOD & Cashbill - empty string (not null)
+            'van_eod_number' => '',
+            'cashbill_number' => '',
+            
+            // Remarks - from compare CSV
+            'remarks' => $compare->remarks ?? '',
             'remarks2' => null,
             
             // Timestamp

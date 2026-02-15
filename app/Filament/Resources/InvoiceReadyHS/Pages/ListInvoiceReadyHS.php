@@ -6,6 +6,7 @@ use App\Filament\Resources\InvoiceReadyHS\InvoiceReadyHResource;
 use Filament\Actions\CreateAction;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Support\Enums\Width;
+use Filament\Actions\Action;
 
 class ListInvoiceReadyHS extends ListRecords
 {
@@ -15,6 +16,11 @@ class ListInvoiceReadyHS extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('tutorial')
+                ->label('Panduan')
+                ->icon('heroicon-o-academic-cap')
+                ->color('info')
+                ->url(route('filament.admin.pages.tutorial-import')),
             // CreateAction::make(),
         ];
     }

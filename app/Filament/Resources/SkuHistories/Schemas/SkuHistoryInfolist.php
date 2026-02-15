@@ -47,15 +47,21 @@ class SkuHistoryInfolist
             ->leftJoin('TGU_dispatch_h as dsp', 'pl.pl_dispaching_h', '=', 'dsp.Dpcth_code_h')
             ->leftJoin('tgu_tr_invoice_h_import as inv', 'dsp.Dpcth_SO', '=', 'inv.invoice_number')
             ->leftJoin('tgu_tr_invoice_d_import as invd', 'inv.invoice_number', '=', 'invd.invoice_number')
-            ->leftJoin('tgu_ms_product_Business as prod', 'invd.distributor_stock_keeping_unit', '=', 'prod.SKU_Business')
+            ->leftJoin('tgu_ms_product_Business as prod', function($join) {
+                $join->on('invd.distributor_stock_keeping_unit', '=', 'prod.SKU_Business')
+                     ->on('inv.client', '=', 'prod.Business'); // Filter by Business Unit
+            })
             ->where('bkb.inv_out_code', $record->inv_out_code)
             ->select([
                 'bkb.inv_out_code',
                 'bkb.BKB_code',
                 'dsp.Dpcth_code_h',
+                'inv.sales_order_number',
                 'inv.invoice_number',
+                'inv.client as business',  // Tambahkan business unit
                 'invd.distributor_stock_keeping_unit as sku',
                 'prod.SKU_description as description',
+                'prod.Business as sku_business',  // Business dari master product
                 'invd.unit_quantity as qty',
                 'invd.unit',
                 'invd.unit_price as unit_price_invoice',      // Harga di invoice
@@ -67,6 +73,13 @@ class SkuHistoryInfolist
         
         // Group data by hierarchy
         $hierarchy = [];
+        $totals = [
+            'total_net_value' => 0,
+            'total_harga_beli' => 0,
+            'total_margin' => 0,
+            'sku_count' => 0,
+        ];
+        
         foreach ($data as $row) {
             $invOutCode = $row->inv_out_code;
             $bkbCode = $row->BKB_code;
@@ -91,7 +104,15 @@ class SkuHistoryInfolist
             if ($invoiceNumber && !isset($hierarchy[$invOutCode]['dispatches'][$dispatchCode]['invoices'][$invoiceNumber])) {
                 $hierarchy[$invOutCode]['dispatches'][$dispatchCode]['invoices'][$invoiceNumber] = [
                     'invoice_number' => $invoiceNumber,
-                    'skus' => []
+                    'sales_order_number' => $row->sales_order_number ?? '-',
+                    'business' => $row->business,
+                    'skus' => [],
+                    'invoice_totals' => [
+                        'total_net_value' => 0,
+                        'total_harga_beli' => 0,
+                        'total_margin' => 0,
+                        'sku_count' => 0,
+                    ],
                 ];
             }
             
@@ -121,9 +142,21 @@ class SkuHistoryInfolist
                         $margin = 100 - (($totalHargaBeli / $netValue) * 100);
                     }
                     
+                    // Accumulate totals
+                    $totals['total_net_value'] += $netValue;
+                    $totals['total_harga_beli'] += $totalHargaBeli;
+                    $totals['sku_count']++;
+                    
+                    // Accumulate invoice-level totals
+                    $hierarchy[$invOutCode]['dispatches'][$dispatchCode]['invoices'][$invoiceNumber]['invoice_totals']['total_net_value'] += $netValue;
+                    $hierarchy[$invOutCode]['dispatches'][$dispatchCode]['invoices'][$invoiceNumber]['invoice_totals']['total_harga_beli'] += $totalHargaBeli;
+                    $hierarchy[$invOutCode]['dispatches'][$dispatchCode]['invoices'][$invoiceNumber]['invoice_totals']['sku_count']++;
+                    
                     $hierarchy[$invOutCode]['dispatches'][$dispatchCode]['invoices'][$invoiceNumber]['skus'][] = [
                         'sku' => $row->sku,
                         'description' => $row->description ?? '',
+                        'business_invoice' => $row->business ?? '-',
+                        'business_master' => $row->sku_business ?? '-',
                         'qty' => $row->qty ?? 0,
                         'unit' => $row->unit ?? '',
                         'unit_price_invoice' => $unitPriceInvoice,        // Harga jual per pcs (invoice)
@@ -136,6 +169,27 @@ class SkuHistoryInfolist
             }
         }
         
-        return $hierarchy;
+        // Calculate invoice-level margins
+        foreach ($hierarchy as $invOutCode => &$invData) {
+            foreach ($invData['dispatches'] as $dispatchCode => &$dispatchData) {
+                foreach ($dispatchData['invoices'] as $invoiceNumber => &$invoiceData) {
+                    $invTotals = &$invoiceData['invoice_totals'];
+                    if ($invTotals['total_net_value'] > 0 && $invTotals['total_harga_beli'] > 0) {
+                        $invTotals['total_margin'] = 100 - (($invTotals['total_harga_beli'] / $invTotals['total_net_value']) * 100);
+                    }
+                }
+            }
+        }
+        unset($invData, $dispatchData, $invoiceData, $invTotals);
+        
+        // Calculate overall margin
+        if ($totals['total_net_value'] > 0 && $totals['total_harga_beli'] > 0) {
+            $totals['total_margin'] = 100 - (($totals['total_harga_beli'] / $totals['total_net_value']) * 100);
+        }
+        
+        return [
+            'hierarchy' => $hierarchy,
+            'totals' => $totals,
+        ];
     }
 }

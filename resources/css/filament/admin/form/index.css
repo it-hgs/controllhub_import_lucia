@@ -1,4 +1,7 @@
+.fi-input-wrp {
+    @apply rounded-lg shadow-sm ring-1 ring-gray-950/10 transition-shadow duration-75 dark:ring-white/10 bg-white/50 backdrop-blur-sm dark:bg-white/5;
+}
 
-  .fi-input-wrp {
-    @apply shadow-none
-   }
+.fi-input-wrp:focus-within {
+     @apply ring-2 ring-primary-600 dark:ring-primary-500 bg-white dark:bg-gray-900;
+}

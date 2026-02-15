@@ -470,8 +470,60 @@ class SalesOrderHSTable
                             })
                             ->modalHeading(fn ($record) => $record->is_deprecated_sku ? 'Edit SKU Deprecated' : 'Edit SKU Duplicate')
                             ->modalWidth('lg')
-                            ->hidden(fn ($record) => !$record->is_duplicate_sku_by_name && !$record->is_deprecated_sku)
+                            ->hidden(function ($record) {
+                                // Show jika ada flag deprecated atau duplicate
+                                if ($record->is_duplicate_sku_by_name || $record->is_deprecated_sku) {
+                                    return false;
+                                }
+                                
+                                // Real-time check: cek langsung ke master sku_replacements
+                                $header = $record->header;
+                                $business = $header?->preferred_unit_bisnis ?? 'Heinz';
+                                $sku = strtolower(trim($record->stock_keeping_unit ?? ''));
+                                
+                                if (empty($sku)) {
+                                    return true;
+                                }
+                                
+                                // Cache untuk performa - cek apakah SKU ada di sku_replacements (dengan atau tanpa new_sku)
+                                $cacheKey = "deprecated_action_check_{$sku}_{$business}";
+                                return !Cache::remember($cacheKey, 60, function () use ($sku, $business) {
+                                    return \App\Models\SkuReplacement::active()
+                                        ->forBusiness($business)
+                                        ->whereRaw('LOWER(TRIM(old_sku)) = ?', [$sku])
+                                        ->exists();
+                                });
+                            })
                     ),
+
+                TextColumn::make('product_name_from_master')
+                    ->label('Nama Produk')
+                    ->state(function ($record) {
+                        // Selalu ambil langsung dari ProductBusiness untuk akurasi
+                        $header = $record->header;
+                        $preferredBusiness = $header?->preferred_unit_bisnis ?? 'Heinz';
+                        
+                        $cacheKey = 'product_name_live_' . md5($record->stock_keeping_unit . '_' . $preferredBusiness);
+                        return Cache::remember($cacheKey, 60, function () use ($record, $preferredBusiness) {
+                            try {
+                                $product = \App\Models\SqlServer\ProductBusiness::where('SKU_Business', $record->stock_keeping_unit)
+                                    ->where('Business', $preferredBusiness)
+                                    ->first();
+                                return $product?->SKU_description ?? '-';
+                            } catch (\Throwable $e) {
+                                return $record->product_name_from_master ?? '-';
+                            }
+                        });
+                    })
+                    ->limit(35)
+                    ->tooltip(fn ($state) => $state)
+                    ->description(function ($record) {
+                        // Tampilkan Business unit sebagai subtitle
+                        $header = $record->header;
+                        $business = $header?->preferred_unit_bisnis;
+                        return $business ? "Business: {$business}" : null;
+                    })
+                    ->searchable(),
 
                 TextColumn::make('header.retailer_code')
                     ->label('Kode Toko')
@@ -523,35 +575,6 @@ class SalesOrderHSTable
                         return $isSpecial ? 'heroicon-o-star' : null;
                     })
                     ->iconColor('warning'),
-
-                TextColumn::make('product_name_from_master')
-                    ->label('Nama Produk')
-                    ->state(function ($record) {
-                        // Selalu ambil langsung dari ProductBusiness untuk akurasi
-                        $header = $record->header;
-                        $preferredBusiness = $header?->preferred_unit_bisnis ?? 'Heinz';
-                        
-                        $cacheKey = 'product_name_live_' . md5($record->stock_keeping_unit . '_' . $preferredBusiness);
-                        return Cache::remember($cacheKey, 60, function () use ($record, $preferredBusiness) {
-                            try {
-                                $product = \App\Models\SqlServer\ProductBusiness::where('SKU_Business', $record->stock_keeping_unit)
-                                    ->where('Business', $preferredBusiness)
-                                    ->first();
-                                return $product?->SKU_description ?? '-';
-                            } catch (\Throwable $e) {
-                                return $record->product_name_from_master ?? '-';
-                            }
-                        });
-                    })
-                    ->limit(35)
-                    ->tooltip(fn ($state) => $state)
-                    ->description(function ($record) {
-                        // Tampilkan Business unit sebagai subtitle
-                        $header = $record->header;
-                        $business = $header?->preferred_unit_bisnis;
-                        return $business ? "Business: {$business}" : null;
-                    })
-                    ->searchable(),
 
                 TextColumn::make('unit_quantity')
                     ->label('Qty')
@@ -741,6 +764,21 @@ class SalesOrderHSTable
                         return "Gantungan: Rp " . number_format($state, 0, ',', '.') . 
                                " dari " . $invoiceCount . " invoice";
                     }),
+
+                TextColumn::make('header.import_filename')
+                    ->label('File Import')
+                    ->toggleable(isToggledHiddenByDefault: true)
+                    ->searchable()
+                    ->sortable()
+                    ->copyable()
+                    ->badge()
+                    ->color('info')
+                    ->icon('heroicon-o-document-arrow-up')
+                    ->placeholder('Manual Entry')
+                    ->tooltip(function ($state) {
+                        if (!$state) return 'Data ini tidak diimport dari CSV';
+                        return "Diimport dari file: {$state}";
+                    }),
             ])
             ->filters([
                 SelectFilter::make('preferred_unit_bisnis')
@@ -828,6 +866,10 @@ class SalesOrderHSTable
                                     ->directory('temp-imports')
                                     ->acceptedFileTypes(['text/csv', 'application/csv', 'text/plain'])
                                     ->maxSize(10240)
+                                    ->storeFileNamesIn('header_file_name')
+                                    ->getUploadedFileNameForStorageUsing(
+                                        fn (TemporaryUploadedFile $file): string => $file->getClientOriginalName()
+                                    )
                                     ->required(),
                                 FileUpload::make('detail_file')
                                     ->label('Detail CSV File')
@@ -835,6 +877,10 @@ class SalesOrderHSTable
                                     ->directory('temp-imports')
                                     ->acceptedFileTypes(['text/csv', 'application/csv', 'text/plain'])
                                     ->maxSize(10240)
+                                    ->storeFileNamesIn('detail_file_name')
+                                    ->getUploadedFileNameForStorageUsing(
+                                        fn (TemporaryUploadedFile $file): string => $file->getClientOriginalName()
+                                    )
                                     ->required(),
                                 Select::make('rec_areacode')
                                     ->label('Pilih Area Gudang')
@@ -877,19 +923,37 @@ class SalesOrderHSTable
                         try {
                             $headerFile = $data['header_file'];
                             $detailFile = $data['detail_file'];
+                            
+                            // Capture original filenames - sekarang file disimpan dengan nama asli
+                            $headerFilename = $data['header_file_name'] ?? null;
+                            $detailFilename = $data['detail_file_name'] ?? null;
 
                             if ($headerFile instanceof TemporaryUploadedFile) {
                                 $headerPath = $headerFile->getRealPath();
+                                if (!$headerFilename) {
+                                    $headerFilename = $headerFile->getClientOriginalName();
+                                }
                             } else {
                                 $headerFile = is_array($headerFile) ? $headerFile[0] : $headerFile;
                                 $headerPath = Storage::disk('local')->path($headerFile);
+                                if (!$headerFilename) {
+                                    // Karena sekarang file disimpan dengan nama asli, basename akan benar
+                                    $headerFilename = basename($headerFile);
+                                }
                             }
 
                             if ($detailFile instanceof TemporaryUploadedFile) {
                                 $detailPath = $detailFile->getRealPath();
+                                if (!$detailFilename) {
+                                    $detailFilename = $detailFile->getClientOriginalName();
+                                }
                             } else {
                                 $detailFile = is_array($detailFile) ? $detailFile[0] : $detailFile;
                                 $detailPath = Storage::disk('local')->path($detailFile);
+                                if (!$detailFilename) {
+                                    // Karena sekarang file disimpan dengan nama asli, basename akan benar
+                                    $detailFilename = basename($detailFile);
+                                }
                             }
 
                             if (!file_exists($headerPath)) {
@@ -902,8 +966,8 @@ class SalesOrderHSTable
                             $areaCode = $data['rec_areacode'] ?? null;
                             $unitBisnis = $data['preferred_unit_bisnis'] ?? 'Heinz';
 
-                            $headerResult = $importer->importHeaderCsv($headerPath, $areaCode, $unitBisnis);
-                            $detailResult = $importer->importDetailCsv($detailPath);
+                            $headerResult = $importer->importHeaderCsv($headerPath, $areaCode, $unitBisnis, $headerFilename);
+                            $detailResult = $importer->importDetailCsv($detailPath, $detailFilename);
 
                             try {
                                 if (is_string($headerFile)) {
@@ -988,7 +1052,11 @@ class SalesOrderHSTable
                     ->modalDescription('Proses ini akan mengecek: Toko valid, SO duplikat, SKU valid, Stock tersedia, Gantungan (AR), dan SKU deprecated.')
                     ->action(function () {
                         $userId = Auth::id();
-                        $pending = VendorSalesOrderH::where('user_id', $userId)->get();
+                        
+                        // Hanya ambil SO dengan invoice_status PENDING (belum di-generate)
+                        $pending = VendorSalesOrderH::where('user_id', $userId)
+                            ->where('invoice_status', 'PENDING')
+                            ->get();
 
                         if ($pending->isEmpty()) {
                             Notification::make()
@@ -997,6 +1065,23 @@ class SalesOrderHSTable
                                 ->send();
                             return;
                         }
+                        
+                        // Get gantungan retailer codes untuk pengecekan (sama dengan tab Aman Dikirim)
+                        $gantunganRetailers = Cache::remember('gantungan_retailer_codes', 300, function () {
+                            try {
+                                return DB::connection('sqlsrv_tgu')
+                                    ->table('tgu_tr_invoice_h_import as h')
+                                    ->leftJoin('TGU_tr_invoice_d_driver as d', 'h.invoice_number', '=', 'd.inv_invoice_number')
+                                    ->where('h.invoice_date', '>=', '2022-01-01')
+                                    ->whereNull('d.inv_invoice_number')
+                                    ->distinct()
+                                    ->pluck('h.retailer_code')
+                                    ->filter()
+                                    ->toArray();
+                            } catch (\Throwable $e) {
+                                return [];
+                            }
+                        });
 
                         // Gunakan VendorSoValidationService untuk validasi lengkap
                         $service = new VendorSoValidationService();
@@ -1009,6 +1094,7 @@ class SalesOrderHSTable
                             'stock' => [],
                             'gantungan' => [],
                             'deprecated' => [],
+                            'below_minimum' => [],
                         ];
                         
                         $successCount = 0;
@@ -1024,7 +1110,7 @@ class SalesOrderHSTable
                             $result = $service->validateSingle($order);
                             $order->refresh();
                             
-                            // Collect errors
+                            // Collect errors - untuk notifikasi individual
                             if ($order->is_retailer_valid === false) {
                                 $errors['retailer'][] = $order->retailer_code;
                             }
@@ -1037,14 +1123,39 @@ class SalesOrderHSTable
                             if ($order->is_stock_sufficient === false) {
                                 $errors['stock'][] = $order->sales_order_number;
                             }
-                            if ($order->has_gantungan) {
+                            // Cek gantungan berdasarkan retailer_code (sama dengan tab Aman Dikirim)
+                            $hasGantungan = !empty($gantunganRetailers) && in_array($order->retailer_code, $gantunganRetailers);
+                            if ($hasGantungan) {
                                 $errors['gantungan'][] = $order->sales_order_number;
                             }
                             if ($order->has_deprecated_sku) {
                                 $errors['deprecated'][] = $order->sales_order_number;
                             }
+                            // Validasi minimum value 55rb
+                            if ($order->net_value > 0 && $order->net_value < 55000) {
+                                $errors['below_minimum'][] = $order->sales_order_number;
+                            }
                             
-                            if ($result['success']) {
+                            // Hitung "OK" = AMAN DIKIRIM (sama dengan kriteria tab "Aman Dikirim")
+                            // SO dianggap OK/aman HANYA jika:
+                            // 1. Ada area
+                            // 2. Retailer valid (not false)
+                            // 3. SKU valid (not false)
+                            // 4. Stock cukup (not false)
+                            // 5. SO tidak duplikat (not true)
+                            // 6. Net value >= 55.000
+                            // 7. Tidak ada deprecated SKU (not true)
+                            // 8. Tidak ada gantungan (cek dari $gantunganRetailers)
+                            $isOk = !empty($order->rec_areacode)
+                                && $order->is_retailer_valid !== false
+                                && $order->is_sku_valid !== false
+                                && $order->is_stock_sufficient !== false
+                                && $order->is_duplicate !== true
+                                && $order->net_value >= 55000
+                                && $order->has_deprecated_sku !== true
+                                && !$hasGantungan;
+                            
+                            if ($isOk) {
                                 $successCount++;
                             }
                         }
@@ -1089,6 +1200,13 @@ class SalesOrderHSTable
                                 ->body('Ada SKU yang sudah tidak aktif. Klik tombol "Ganti SKU" untuk perbaiki.')
                                 ->warning()->send();
                         }
+                        if (!empty($errors['below_minimum'])) {
+                            $hasErrors = true;
+                            Notification::make()
+                                ->title("❌ Nilai < 55rb (" . count($errors['below_minimum']) . " SO)")
+                                ->body('SO dengan nilai total di bawah Rp 55.000 tidak dapat dikirim.')
+                                ->danger()->send();
+                        }
                         if (!empty($errors['no_area'])) {
                             Notification::make()
                                 ->title("⚠️ Area Belum Diset (" . count($errors['no_area']) . " SO)")
@@ -1096,10 +1214,10 @@ class SalesOrderHSTable
                                 ->warning()->send();
                         }
                         
-                        // Summary notification
+                        // Summary notification - OK = sesuai kriteria tab "Aman Dikirim"
                         Notification::make()
                             ->title("Validasi Selesai: {$totalCount} SO")
-                            ->body("✅ {$successCount} OK | ❌ " . ($totalCount - $successCount) . " Ada Masalah")
+                            ->body("✅ {$successCount} OK (Aman Dikirim) | ❌ " . ($totalCount - $successCount) . " Ada Masalah")
                             ->color($hasErrors ? 'warning' : 'success')
                             ->send();
                     }),
@@ -1171,12 +1289,51 @@ class SalesOrderHSTable
                     ->icon('heroicon-o-bolt')
                     ->color('warning')
                     ->requiresConfirmation()
-                    ->modalDescription('Generate invoice ke tabel Ready (jalur langsung siap kirim).')
+                    ->modalDescription('Generate invoice HANYA untuk SO yang AMAN DIKIRIM (lolos semua validasi blocking).')
                     ->action(function () {
                         $userId = Auth::id();
+                        
+                        // Get gantungan retailers untuk blocking
+                        $gantunganRetailers = [];
+                        try {
+                            $gantunganRetailers = DB::connection('sqlsrv_tgu')
+                                ->table('tgu_tr_invoice_h_import as h')
+                                ->leftJoin('TGU_tr_invoice_d_driver as d', 'h.invoice_number', '=', 'd.inv_invoice_number')
+                                ->where('h.invoice_date', '>=', '2022-01-01')
+                                ->whereNull('d.inv_invoice_number')
+                                ->havingRaw('SUM(h.net_value) > 0')
+                                ->groupBy('h.retailer_code')
+                                ->pluck('h.retailer_code')
+                                ->toArray();
+                        } catch (\Throwable $e) {}
+                        
+                        // Filter SO yang AMAN - sama dengan tab "Aman Dikirim"
                         $orders = VendorSalesOrderH::where('user_id', $userId)
                             ->where('invoice_status', 'PENDING')
                             ->whereNotNull('rec_areacode')
+                            ->whereNotNull('validated_at')
+                            // Validasi tidak FALSE (bisa true atau null)
+                            ->where(function ($sub) {
+                                $sub->where('is_retailer_valid', '!=', false)
+                                    ->orWhereNull('is_retailer_valid');
+                            })
+                            ->where(function ($sub) {
+                                $sub->where('is_sku_valid', '!=', false)
+                                    ->orWhereNull('is_sku_valid');
+                            })
+                            ->where(function ($sub) {
+                                $sub->where('is_stock_sufficient', '!=', false)
+                                    ->orWhereNull('is_stock_sufficient');
+                            })
+                            // Blocking: SO tidak duplikat
+                            ->where(function ($sub) {
+                                $sub->where('is_duplicate', false)
+                                    ->orWhereNull('is_duplicate');
+                            })
+                            // Blocking: Net value >= 55.000
+                            ->where('net_value', '>=', 55000)
+                            // Blocking: Tidak ada gantungan
+                            ->when(!empty($gantunganRetailers), fn ($q) => $q->whereNotIn('retailer_code', $gantunganRetailers))
                             ->get();
 
                         if ($orders->isEmpty()) {
@@ -1455,12 +1612,12 @@ class SalesOrderHSTable
                         ]);
                     })
                     ->visible(function ($record) {
-                        // Jika sudah ada flag dari validasi, gunakan itu
-                        if ($record->is_deprecated_sku && $record->replacement_sku) {
+                        // Show jika ada flag deprecated
+                        if ($record->is_deprecated_sku) {
                             return true;
                         }
                         
-                        // Real-time check: cek langsung ke master sku_replacements
+                        // Real-time check: cek langsung ke master sku_replacements (dengan atau tanpa new_sku)
                         $header = $record->header;
                         $business = $header?->preferred_unit_bisnis ?? 'Heinz';
                         $sku = strtolower(trim($record->stock_keeping_unit ?? ''));
@@ -1469,15 +1626,13 @@ class SalesOrderHSTable
                             return false;
                         }
                         
-                        // Cache untuk performa
-                        $cacheKey = "deprecated_sku_check_{$sku}_{$business}";
+                        // Cache untuk performa - show action jika SKU ada di sku_replacements
+                        $cacheKey = "deprecated_sku_action_{$sku}_{$business}";
                         return Cache::remember($cacheKey, 60, function () use ($sku, $business) {
-                            $replacement = \App\Models\SkuReplacement::active()
+                            return \App\Models\SkuReplacement::active()
                                 ->forBusiness($business)
                                 ->whereRaw('LOWER(TRIM(old_sku)) = ?', [$sku])
-                                ->whereNotNull('new_sku')
-                                ->first();
-                            return $replacement !== null;
+                                ->exists();
                         });
                     }),
                 
@@ -1614,13 +1769,51 @@ class SalesOrderHSTable
                         ->icon('heroicon-o-bolt')
                         ->color('warning')
                         ->requiresConfirmation()
-                        ->modalDescription('Generate invoice ke tabel Ready untuk SO yang dipilih.')
+                        ->modalDescription('Generate invoice HANYA untuk SO terpilih yang AMAN DIKIRIM (lolos semua validasi blocking).')
                         ->action(function (Collection $records) {
                             $headerIds = $records->pluck('vendor_sales_order_h_id')->unique();
+                            
+                            // Get gantungan retailers untuk blocking
+                            $gantunganRetailers = [];
+                            try {
+                                $gantunganRetailers = DB::connection('sqlsrv_tgu')
+                                    ->table('tgu_tr_invoice_h_import as h')
+                                    ->leftJoin('TGU_tr_invoice_d_driver as d', 'h.invoice_number', '=', 'd.inv_invoice_number')
+                                    ->where('h.invoice_date', '>=', '2022-01-01')
+                                    ->whereNull('d.inv_invoice_number')
+                                    ->havingRaw('SUM(h.net_value) > 0')
+                                    ->groupBy('h.retailer_code')
+                                    ->pluck('h.retailer_code')
+                                    ->toArray();
+                            } catch (\Throwable $e) {}
 
+                            // Filter SO yang AMAN dari yang dipilih - sama dengan tab "Aman Dikirim"
                             $orders = VendorSalesOrderH::whereIn('id', $headerIds)
                                 ->where('invoice_status', 'PENDING')
                                 ->whereNotNull('rec_areacode')
+                                ->whereNotNull('validated_at')
+                                // Validasi tidak FALSE (bisa true atau null)
+                                ->where(function ($sub) {
+                                    $sub->where('is_retailer_valid', '!=', false)
+                                        ->orWhereNull('is_retailer_valid');
+                                })
+                                ->where(function ($sub) {
+                                    $sub->where('is_sku_valid', '!=', false)
+                                        ->orWhereNull('is_sku_valid');
+                                })
+                                ->where(function ($sub) {
+                                    $sub->where('is_stock_sufficient', '!=', false)
+                                        ->orWhereNull('is_stock_sufficient');
+                                })
+                                // Blocking: SO tidak duplikat
+                                ->where(function ($sub) {
+                                    $sub->where('is_duplicate', false)
+                                        ->orWhereNull('is_duplicate');
+                                })
+                                // Blocking: Net value >= 55.000
+                                ->where('net_value', '>=', 55000)
+                                // Blocking: Tidak ada gantungan
+                                ->when(!empty($gantunganRetailers), fn ($q) => $q->whereNotIn('retailer_code', $gantunganRetailers))
                                 ->get();
 
                             if ($orders->isEmpty()) {

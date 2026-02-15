@@ -30,7 +30,7 @@ class WarehouseResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBuildingOffice2;
 
-    protected static ?string $navigationLabel = 'Warehouses';
+    protected static ?string $navigationLabel = 'Warehouses 123';
     protected static ?string $pluralLabel = 'Warehouses';
     protected static ?string $modelLabel = 'Warehouse';
     protected static string|UnitEnum|null $navigationGroup = 'Warehouse';

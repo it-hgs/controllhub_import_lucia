@@ -1,6 +1,6 @@
 # 📚 DOME System - Dokumentasi Ringkasan
 
-**Last Updated:** 2026-02-03
+**Last Updated:** 2026-02-12
 
 > Dokumen ini merupakan ringkasan dari seluruh dokumentasi DOME System
 
@@ -496,7 +496,9 @@ php artisan reverb:start --host=0.0.0.0 --port=8080
 | 23 | [ordertake_invoice_flow_report.md](ordertake_invoice_flow_report.md) | Report flow ordertake |
 | 24 | [branch-filter-documentation.md](branch-filter-documentation.md) | Dokumentasi filter branch |
 | 25 | [SKU_HISTORY_DOCUMENTATION.md](SKU_HISTORY_DOCUMENTATION.md) | Dokumentasi SKU History |
-| 26 | [PAYMENT_METHOD_FEATURE.md](PAYMENT_METHOD_FEATURE.md) | 🆕 Fitur Payment Method (Cash/Credit) |
+| 26 | [SO_TRACKING_FEATURE.md](SO_TRACKING_FEATURE.md) | 🆕 Dokumentasi SO Tracking dengan Timeline |
+| 27 | [INVOICE_READY_UNIT_FIX.md](INVOICE_READY_UNIT_FIX.md) | 🆕 Fix Hardcoded Unit di Invoice Ready |
+| 28 | [PAYMENT_METHOD_FEATURE.md](PAYMENT_METHOD_FEATURE.md) | Fitur Payment Method (Cash/Credit) |
 
 ---
 

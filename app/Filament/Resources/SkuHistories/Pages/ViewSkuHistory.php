@@ -18,13 +18,20 @@ class ViewSkuHistory extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('print')
+                ->label('Print')
+                ->icon('heroicon-o-printer')
+                ->color('gray')
+                ->url(fn () => route('sku-history.print', ['inv_out_code' => $this->record->inv_out_code]))
+                ->openUrlInNewTab(),
             Action::make('downloadCsv')
                 ->label('Download CSV')
                 ->icon('heroicon-o-arrow-down-tray')
                 ->color('success')
                 ->action(function () {
                     // Ambil data hierarchy dari SkuHistoryInfolist
-                    $hierarchy = SkuHistoryInfolist::getHierarchyData($this->record);
+                    $data = SkuHistoryInfolist::getHierarchyData($this->record);
+                    $hierarchy = $data['hierarchy'] ?? [];
                     
                     // Flatten data untuk CSV
                     $csvData = [];
@@ -33,6 +40,7 @@ class ViewSkuHistory extends ViewRecord
                         'BKB Code',
                         'Dispatch Code',
                         'Invoice Number',
+                        'SO Number',
                         'SKU',
                         'Description',
                         'Qty',
@@ -55,6 +63,7 @@ class ViewSkuHistory extends ViewRecord
                                         $bkbCode,
                                         $dispatchCode,
                                         $invoiceNumber,
+                                        $invoiceData['sales_order_number'] ?? '-',
                                         $sku['sku'] ?? '',
                                         $sku['description'] ?? '',
                                         $sku['qty'] ?? 0,
@@ -64,6 +73,27 @@ class ViewSkuHistory extends ViewRecord
                                         number_format($sku['net_value'] ?? 0, 2, '.', ''),
                                         number_format($sku['total_harga_beli'] ?? 0, 2, '.', ''),
                                         $sku['margin'] !== null ? number_format($sku['margin'], 2, '.', '') : '',
+                                    ];
+                                }
+                                
+                                // Subtotal per invoice
+                                $invTotals = $invoiceData['invoice_totals'] ?? null;
+                                if ($invTotals && $invTotals['sku_count'] > 0) {
+                                    $csvData[] = [
+                                        '', // Inv Out Code
+                                        '', // BKB Code
+                                        '', // Dispatch Code
+                                        'SUBTOTAL: ' . $invoiceNumber, // Invoice Number
+                                        '', // SO Number
+                                        $invTotals['sku_count'] . ' SKU', // SKU
+                                        '', // Description
+                                        '', // Qty
+                                        '', // Unit
+                                        '', // Harga Jual Invoice
+                                        '', // Harga Beli Master
+                                        number_format($invTotals['total_net_value'] ?? 0, 2, '.', ''), // Total Jual
+                                        number_format($invTotals['total_harga_beli'] ?? 0, 2, '.', ''), // Total Beli
+                                        $invTotals['total_margin'] != 0 ? number_format($invTotals['total_margin'], 2, '.', '') : '', // Margin
                                     ];
                                 }
                             }

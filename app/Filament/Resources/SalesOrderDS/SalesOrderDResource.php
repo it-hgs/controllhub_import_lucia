@@ -26,11 +26,11 @@ class SalesOrderDResource extends Resource
     
     protected static ?string $modelLabel = 'Vendor SO Import Detail';
     protected static ?string $pluralModelLabel = 'Vendor SO Import Detail';
-    protected static ?string $navigationLabel = 'Vendor SO Import Detail';
+    protected static ?string $navigationLabel = '1.2 Vendor SO Import Detail';
     
     protected static string|UnitEnum|null $navigationGroup = 'Vendor SO & Draft Ready';
     
-    protected static ?int $navigationSort = 1;
+    protected static ?int $navigationSort = -5;
 
     public static function form(Schema $schema): Schema
     {

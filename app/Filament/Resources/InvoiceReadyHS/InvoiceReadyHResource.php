@@ -24,8 +24,8 @@ class InvoiceReadyHResource extends Resource
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedClipboardDocumentCheck;
     protected static ?string $modelLabel = 'SO Siap kirim Heading';
     protected static ?string $pluralModelLabel = 'SO Siap kirim Heading';
-    protected static ?string $navigationLabel = 'SO Siap kirim Heading';
-    protected static ?int $navigationSort = -89;
+    protected static ?string $navigationLabel = '2.1 SO Siap kirim Heading';
+    protected static ?int $navigationSort = -4;
     
     protected static string|UnitEnum|null $navigationGroup = 'Vendor SO & Draft Ready';
 

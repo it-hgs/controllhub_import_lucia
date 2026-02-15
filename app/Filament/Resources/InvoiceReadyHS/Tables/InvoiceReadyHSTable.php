@@ -19,7 +19,7 @@ class InvoiceReadyHSTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->query(fn () => InvoiceReadyH::query())
+            ->query(fn () => InvoiceReadyH::query()->where('status', '!=', 'sent'))
             ->columns([
                 TextColumn::make('invoice_number')
                     ->label('Invoice Number')
@@ -129,7 +129,6 @@ class InvoiceReadyHSTable
                     ->options([
                         'draft' => 'Draft',
                         'ready' => 'Ready',
-                        'sent' => 'Sent',
                         'error' => 'Error',
                     ])
                     ->multiple(),
@@ -195,7 +194,7 @@ class InvoiceReadyHSTable
             ->headerActions([
                 // Lock All - tanpa perlu select
                 Action::make('lock_all')
-                    ->label('🔒 Lock All Pending')
+                    ->label('Lock All Pending')
                     ->icon('heroicon-o-lock-closed')
                     ->color('warning')
                     ->requiresConfirmation()
@@ -241,7 +240,7 @@ class InvoiceReadyHSTable
 
                 // Send All Locked - tanpa perlu select
                 Action::make('send_all_locked')
-                    ->label('🚀 Send All Locked')
+                    ->label('Send All Locked')
                     ->icon('heroicon-o-paper-airplane')
                     ->color('success')
                     ->requiresConfirmation()

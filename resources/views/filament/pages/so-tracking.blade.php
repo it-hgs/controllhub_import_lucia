@@ -78,27 +78,29 @@
                 </x-slot>
 
                 <div class="relative">
+                    {{-- Vertical Line --}}
+                    <div class="absolute top-0 bottom-0 left-5 w-0.5 bg-gray-200 dark:bg-gray-700"></div>
+
                     @foreach($trackingData['timeline'] as $index => $track)
-                        <div class="flex gap-4 pb-8 {{ $loop->last ? '' : 'border-l-2 border-gray-300 dark:border-gray-700 ml-4' }}">
-                            {{-- Icon --}}
-                            <div class="relative z-10 flex items-center justify-center w-10 h-10 rounded-full {{ $track['status'] === 'completed' ? 'bg-success-100 dark:bg-success-900' : 'bg-warning-100 dark:bg-warning-900' }} ring-4 ring-white dark:ring-gray-900">
-                                @php
-                                    $iconClass = match($track['status']) {
-                                        'completed' => 'w-5 h-5 text-success-600 dark:text-success-400',
-                                        'in_progress' => 'w-5 h-5 text-warning-600 dark:text-warning-400',
-                                        default => 'w-5 h-5 text-gray-400'
-                                    };
-                                @endphp
-                                <x-dynamic-component :component="$track['icon']" :class="$iconClass" />
+                        @php
+                            $isWarning = $track['color'] === 'warning';
+                            $bgColor = $isWarning ? 'bg-warning-100 dark:bg-warning-900/50' : 'bg-success-100 dark:bg-success-900/50';
+                            $iconColor = $isWarning ? 'w-5 h-5 text-warning-600 dark:text-warning-400' : 'w-5 h-5 text-success-600 dark:text-success-400';
+                            $textColor = $isWarning ? 'text-warning-600 dark:text-warning-400' : 'text-success-600 dark:text-success-400';
+                        @endphp
+                        <div class="relative flex items-start gap-4 pb-8 {{ $loop->last ? '' : '' }}">
+                            {{-- Icon Circle --}}
+                            <div class="relative z-10 flex-shrink-0 flex items-center justify-center w-10 h-10 rounded-full {{ $bgColor }} ring-4 ring-white dark:ring-gray-900">
+                                <x-dynamic-component :component="$track['icon']" :class="$iconColor" />
                             </div>
 
                             {{-- Content --}}
-                            <div class="flex-1 -mt-1">
-                                <div class="flex items-center justify-between">
-                                    <h3 class="text-lg font-semibold {{ $track['status'] === 'completed' ? 'text-success-600 dark:text-success-400' : 'text-warning-600 dark:text-warning-400' }}">
+                            <div class="flex-1 min-w-0 pt-0.5">
+                                <div class="flex items-center justify-between gap-4">
+                                    <h3 class="text-base font-semibold {{ $textColor }}">
                                         {{ $track['stage'] }}
                                     </h3>
-                                    <span class="text-sm text-gray-500 dark:text-gray-400">
+                                    <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
                                         {{ $track['timestamp'] ? \Carbon\Carbon::parse($track['timestamp'])->format('d M Y, H:i') : '-' }}
                                     </span>
                                 </div>
@@ -127,20 +129,20 @@
                 </x-slot>
 
                 <div class="overflow-x-auto">
-                    <table class="w-full text-sm">
-                        <thead class="bg-gray-50 dark:bg-gray-800">
-                            <tr>
-                                <th class="px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">No</th>
-                                <th class="px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">SKU</th>
-                                <th class="px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">Nama Produk</th>
-                                <th class="px-4 py-3 text-right font-semibold text-gray-700 dark:text-gray-300">Qty</th>
-                                <th class="px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">Unit</th>
-                                <th class="px-4 py-3 text-center font-semibold text-gray-700 dark:text-gray-300">Status</th>
-                                <th class="px-4 py-3 text-right font-semibold text-gray-700 dark:text-gray-300">Harga/Unit</th>
-                                <th class="px-4 py-3 text-right font-semibold text-gray-700 dark:text-gray-300">Total</th>
+                    <table class="w-full text-sm border-collapse">
+                        <thead>
+                            <tr class="bg-gray-100 dark:bg-gray-800">
+                                <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300 w-12">No</th>
+                                <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300 w-24">SKU</th>
+                                <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">Nama Produk</th>
+                                <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right font-semibold text-gray-700 dark:text-gray-300 w-20">Qty</th>
+                                <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-center font-semibold text-gray-700 dark:text-gray-300 w-16">Unit</th>
+                                <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-center font-semibold text-gray-700 dark:text-gray-300 w-32">Status</th>
+                                <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right font-semibold text-gray-700 dark:text-gray-300 w-32">Harga/Unit</th>
+                                <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right font-semibold text-gray-700 dark:text-gray-300 w-36">Total</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                        <tbody>
                             @foreach($trackingData['details'] as $detail)
                                 @php
                                     // Check if this SKU has return
@@ -164,9 +166,9 @@
                                     }
                                 @endphp
                                 <tr class="hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                                    <td class="px-4 py-3">{{ $loop->iteration }}</td>
-                                    <td class="px-4 py-3 font-mono text-xs">{{ $detail->sku }}</td>
-                                    <td class="px-4 py-3">
+                                    <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-center">{{ $loop->iteration }}</td>
+                                    <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 font-mono text-xs">{{ $detail->sku }}</td>
+                                    <td class="border border-gray-200 dark:border-gray-700 px-4 py-3">
                                         <span class="font-medium">{{ $detail->product_name ?? '-' }}</span>
                                         @if($qtyReturn > 0)
                                             <div class="text-xs text-{{ $statusColor }}-600 mt-1">
@@ -174,23 +176,23 @@
                                             </div>
                                         @endif
                                     </td>
-                                    <td class="px-4 py-3 text-right font-semibold">{{ number_format($detail->qty, 0, ',', '.') }}</td>
-                                    <td class="px-4 py-3">{{ $detail->unit }}</td>
-                                    <td class="px-4 py-3 text-center">
+                                    <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right font-semibold">{{ number_format($detail->qty, 0, ',', '.') }}</td>
+                                    <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-center">{{ $detail->unit }}</td>
+                                    <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-center">
                                         <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-{{ $statusColor }}-100 text-{{ $statusColor }}-700 dark:bg-{{ $statusColor }}-900/30 dark:text-{{ $statusColor }}-400">
                                             <span class="mr-1">{{ $statusIcon }}</span>
                                             {{ $status }}
                                         </span>
                                     </td>
-                                    <td class="px-4 py-3 text-right">Rp {{ number_format($detail->unit_price ?? 0, 0, ',', '.') }}</td>
-                                    <td class="px-4 py-3 text-right font-bold">Rp {{ number_format($detail->net_value ?? 0, 0, ',', '.') }}</td>
+                                    <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right">Rp {{ number_format($detail->unit_price ?? 0, 0, ',', '.') }}</td>
+                                    <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right font-bold text-success-600 dark:text-success-400">Rp {{ number_format($detail->net_value ?? 0, 0, ',', '.') }}</td>
                                 </tr>
                             @endforeach
                         </tbody>
                         <tfoot class="bg-gray-50 dark:bg-gray-800 font-bold">
                             <tr>
-                                <td colspan="7" class="px-4 py-3 text-right">Grand Total:</td>
-                                <td class="px-4 py-3 text-right text-success-600 dark:text-success-400">
+                                <td colspan="7" class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right">Grand Total:</td>
+                                <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right text-success-600 dark:text-success-400">
                                     Rp {{ number_format($trackingData['invoice']->net_value ?? 0, 0, ',', '.') }}
                                 </td>
                             </tr>
@@ -235,19 +237,19 @@
                     </x-slot>
 
                     <div class="overflow-x-auto">
-                        <table class="w-full text-sm">
+                        <table class="w-full text-sm border-collapse">
                             <thead class="bg-warning-50 dark:bg-warning-900/20">
                                 <tr>
-                                    <th class="px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">No</th>
-                                    <th class="px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">SKU</th>
-                                    <th class="px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">Nama Produk</th>
-                                    <th class="px-4 py-3 text-right font-semibold text-gray-700 dark:text-gray-300">Qty Kirim</th>
-                                    <th class="px-4 py-3 text-right font-semibold text-warning-700 dark:text-warning-300">Qty Return</th>
-                                    <th class="px-4 py-3 text-right font-semibold text-success-700 dark:text-success-300">Net (Diterima)</th>
-                                    <th class="px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">Alasan</th>
+                                    <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300 w-12">No</th>
+                                    <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300 w-24">SKU</th>
+                                    <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">Nama Produk</th>
+                                    <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right font-semibold text-gray-700 dark:text-gray-300 w-20">Qty Kirim</th>
+                                    <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right font-semibold text-warning-700 dark:text-warning-300 w-20">Qty Return</th>
+                                    <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right font-semibold text-success-700 dark:text-success-300 w-20">Net (Diterima)</th>
+                                    <th class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">Alasan</th>
                                 </tr>
                             </thead>
-                            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                            <tbody>
                                 @foreach($trackingData['returns'] as $return)
                                     @php
                                         $sentProduct = collect($trackingData['details'])->firstWhere('sku', $return->sku);
@@ -257,17 +259,17 @@
                                         $qtyNet = $qtySent - $qtyReturn;
                                     @endphp
                                     <tr class="hover:bg-warning-50/50 dark:hover:bg-warning-900/10 {{ !$isFromThisSO ? 'bg-gray-50/50 dark:bg-gray-800/30' : '' }}">
-                                        <td class="px-4 py-3">{{ $loop->iteration }}</td>
-                                        <td class="px-4 py-3 font-mono text-xs">
+                                        <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-center">{{ $loop->iteration }}</td>
+                                        <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 font-mono text-xs">
                                             {{ $return->sku }}
                                             @if(!$isFromThisSO)
                                                 <span class="block text-xs text-gray-500 mt-1" title="SKU ini tidak ada di SO ini">(dari SO lain)</span>
                                             @endif
                                         </td>
-                                        <td class="px-4 py-3">
+                                        <td class="border border-gray-200 dark:border-gray-700 px-4 py-3">
                                             <span class="font-medium">{{ $return->product_name ?? '-' }}</span>
                                         </td>
-                                        <td class="px-4 py-3 text-right">
+                                        <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right">
                                             @if($isFromThisSO)
                                                 <span class="font-semibold text-blue-600">{{ number_format($qtySent, 0, ',', '.') }}</span>
                                                 <span class="text-xs text-gray-500 ml-1">{{ $sentProduct->unit }}</span>
@@ -275,13 +277,13 @@
                                                 <span class="text-gray-400">-</span>
                                             @endif
                                         </td>
-                                        <td class="px-4 py-3 text-right">
+                                        <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right">
                                             <span class="font-semibold text-warning-600">{{ number_format($qtyReturn, 0, ',', '.') }}</span>
                                             @if($return->req_qty_retur_ctn > 0)
                                                 <span class="text-xs text-gray-500 ml-1">({{ $return->req_qty_retur_ctn }} CTN)</span>
                                             @endif
                                         </td>
-                                        <td class="px-4 py-3 text-right">
+                                        <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right">
                                             @if($isFromThisSO)
                                                 <span class="font-semibold {{ $qtyNet > 0 ? 'text-success-600' : 'text-gray-600' }}">
                                                     {{ number_format($qtyNet, 0, ',', '.') }}
@@ -293,14 +295,14 @@
                                                 <span class="text-gray-400">N/A</span>
                                             @endif
                                         </td>
-                                        <td class="px-4 py-3 text-sm text-gray-600 dark:text-gray-400">{{ $return->reason ?? '-' }}</td>
+                                        <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-sm text-gray-600 dark:text-gray-400">{{ $return->reason ?? '-' }}</td>
                                     </tr>
                                 @endforeach
                             </tbody>
                             <tfoot class="bg-warning-50 dark:bg-warning-900/20 font-bold">
                                 <tr>
-                                    <td colspan="3" class="px-4 py-3 text-right">Total:</td>
-                                    <td class="px-4 py-3 text-right text-blue-600">
+                                    <td colspan="3" class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right">Total:</td>
+                                    <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right text-blue-600">
                                         @php
                                             $totalQtySent = collect($trackingData['returns'])
                                                 ->filter(function($ret) use ($trackingData) {
@@ -313,13 +315,13 @@
                                         @endphp
                                         {{ number_format($totalQtySent, 0, ',', '.') }} pcs
                                     </td>
-                                    <td class="px-4 py-3 text-right text-warning-600">
+                                    <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right text-warning-600">
                                         {{ number_format($trackingData['return_summary']['total_qty'] ?? 0, 0, ',', '.') }} pcs
                                     </td>
-                                    <td class="px-4 py-3 text-right text-success-600">
+                                    <td class="border border-gray-200 dark:border-gray-700 px-4 py-3 text-right text-success-600">
                                         {{ number_format($totalQtySent - ($trackingData['return_summary']['total_qty'] ?? 0), 0, ',', '.') }} pcs
                                     </td>
-                                    <td></td>
+                                    <td class="border border-gray-200 dark:border-gray-700"></td>
                                 </tr>
                             </tfoot>
                         </table>

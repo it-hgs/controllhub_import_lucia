@@ -836,3 +836,23 @@ Route::get('/debug-temp-stock', function () {
         ], 500);
     }
 });
+
+// SKU History Print Page
+Route::get('/admin/sku-histories/{inv_out_code}/print', function (string $inv_out_code) {
+    $record = DB::connection('sqlsrv_tgu')
+        ->table('TGU_tr_inv_out_h')
+        ->where('inv_out_code', $inv_out_code)
+        ->first();
+    
+    if (!$record) {
+        abort(404, 'Record not found');
+    }
+
+    $data = \App\Filament\Resources\SkuHistories\Schemas\SkuHistoryInfolist::getHierarchyData($record);
+    
+    return view('filament.resources.sku-histories.print', [
+        'record' => $record,
+        'hierarchy' => $data['hierarchy'] ?? [],
+        'totals' => $data['totals'] ?? [],
+    ]);
+})->middleware(['web', 'auth'])->name('sku-history.print');

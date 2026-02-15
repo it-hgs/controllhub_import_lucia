@@ -10,6 +10,7 @@ use Filament\Actions\Action;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Support\Enums\Width;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -138,18 +139,34 @@ class ListSalesOrderHS extends ListRecords
             'clean' => Tab::make('Aman Dikirim')
                 ->modifyQueryUsing(function (Builder $query) use ($gantunganRetailers) {
                     return $query->whereHas('header', function ($q) use ($gantunganRetailers) {
-                        $q->where('is_stock_sufficient', true)
-                            ->where('is_retailer_valid', true)
-                            ->where('is_sku_valid', true)
-                            ->whereNotNull('rec_areacode')
+                        $q->whereNotNull('rec_areacode')
                             ->whereNotNull('validated_at')
+                            ->where('invoice_status', 'PENDING') // HANYA yang belum di-generate
+                            // Validasi tidak FALSE (bisa true atau null)
+                            ->where(function ($sub) {
+                                $sub->where('is_retailer_valid', '!=', false)
+                                    ->orWhereNull('is_retailer_valid');
+                            })
+                            ->where(function ($sub) {
+                                $sub->where('is_sku_valid', '!=', false)
+                                    ->orWhereNull('is_sku_valid');
+                            })
+                            ->where(function ($sub) {
+                                $sub->where('is_stock_sufficient', '!=', false)
+                                    ->orWhereNull('is_stock_sufficient');
+                            })
                             // Blocking: SO tidak duplikat
                             ->where(function ($sub) {
                                 $sub->where('is_duplicate', false)
                                     ->orWhereNull('is_duplicate');
                             })
                             // Blocking: Net value >= 55.000
-                            ->where('net_value', '>=', 55000);
+                            ->where('net_value', '>=', 55000)
+                            // Blocking: Tidak ada SKU bermasalah (deprecated/replaced)
+                            ->where(function ($sub) {
+                                $sub->where('has_deprecated_sku', false)
+                                    ->orWhereNull('has_deprecated_sku');
+                            });
                         
                         // Blocking: Tidak ada gantungan
                         if (!empty($gantunganRetailers)) {
@@ -158,16 +175,30 @@ class ListSalesOrderHS extends ListRecords
                     });
                 })
                 ->badge(VendorSalesOrderH::where('user_id', $userId)
-                    ->where('is_stock_sufficient', true)
-                    ->where('is_retailer_valid', true)
-                    ->where('is_sku_valid', true)
                     ->whereNotNull('rec_areacode')
                     ->whereNotNull('validated_at')
+                    ->where('invoice_status', 'PENDING')
+                    ->where(function ($sub) {
+                        $sub->where('is_retailer_valid', '!=', false)
+                            ->orWhereNull('is_retailer_valid');
+                    })
+                    ->where(function ($sub) {
+                        $sub->where('is_sku_valid', '!=', false)
+                            ->orWhereNull('is_sku_valid');
+                    })
+                    ->where(function ($sub) {
+                        $sub->where('is_stock_sufficient', '!=', false)
+                            ->orWhereNull('is_stock_sufficient');
+                    })
                     ->where(function ($sub) {
                         $sub->where('is_duplicate', false)
                             ->orWhereNull('is_duplicate');
                     })
                     ->where('net_value', '>=', 55000)
+                    ->where(function ($sub) {
+                        $sub->where('has_deprecated_sku', false)
+                            ->orWhereNull('has_deprecated_sku');
+                    })
                     ->when(!empty($gantunganRetailers), fn ($q) => $q->whereNotIn('retailer_code', $gantunganRetailers))
                     ->count())
                 ->badgeColor('success')
@@ -284,6 +315,21 @@ class ListSalesOrderHS extends ListRecords
                     ->count())
                 ->badgeColor('danger')
                 ->icon('heroicon-o-document-duplicate'),
+            
+            'expired_order' => Tab::make('Tanggal Lewat')
+                ->modifyQueryUsing(function (Builder $query) use ($userId) {
+                    return $query->whereHas('header', function ($q) use ($userId) {
+                        $q->where('user_id', $userId)
+                          ->whereNotNull('order_date')
+                          ->whereDate('order_date', '<', Carbon::today());
+                    });
+                })
+                ->badge(VendorSalesOrderH::where('user_id', $userId)
+                    ->whereNotNull('order_date')
+                    ->whereDate('order_date', '<', Carbon::today())
+                    ->count())
+                ->badgeColor('danger')
+                ->icon('heroicon-o-clock'),
             
             'special_retail' => Tab::make('Toko Spesial')
                 ->modifyQueryUsing(function (Builder $query) use ($specialRetailers) {

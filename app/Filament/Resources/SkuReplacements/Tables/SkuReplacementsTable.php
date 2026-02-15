@@ -2,11 +2,13 @@
 
 namespace App\Filament\Resources\SkuReplacements\Tables;
 
+use App\Filament\Imports\SkuReplacementImporter;
 use App\Models\SkuReplacement;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
+use Filament\Actions\ImportAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
@@ -32,7 +34,24 @@ class SkuReplacementsTable
                     ->label('Nama Produk (Lama)')
                     ->searchable()
                     ->limit(30)
-                    ->tooltip(fn ($record) => $record->old_sku_description),
+                    ->tooltip(fn ($record) => $record->old_sku_description)
+                    ->placeholder('—')
+                    ->formatStateUsing(function ($state, $record) {
+                        // Jika sudah ada di database, tampilkan
+                        if ($state) {
+                            return $state;
+                        }
+                        // Jika belum ada, fetch dari ProductBusiness
+                        try {
+                            $product = \App\Models\SqlServer\ProductBusiness::where('SKU_Business', $record->old_sku)
+                                ->where('rec_status', '1')
+                                ->select('SKU_description')
+                                ->first();
+                            return $product ? trim($product->SKU_description) : '—';
+                        } catch (\Throwable $e) {
+                            return '—';
+                        }
+                    }),
 
                 TextColumn::make('new_sku')
                     ->label('SKU Baru')
@@ -48,7 +67,27 @@ class SkuReplacementsTable
                     ->searchable()
                     ->limit(30)
                     ->tooltip(fn ($record) => $record->new_sku_description)
-                    ->placeholder('—'),
+                    ->placeholder('—')
+                    ->formatStateUsing(function ($state, $record) {
+                        // Jika tidak ada SKU baru, skip
+                        if (!$record->new_sku) {
+                            return '—';
+                        }
+                        // Jika sudah ada di database, tampilkan
+                        if ($state) {
+                            return $state;
+                        }
+                        // Jika belum ada, fetch dari ProductBusiness
+                        try {
+                            $product = \App\Models\SqlServer\ProductBusiness::where('SKU_Business', $record->new_sku)
+                                ->where('rec_status', '1')
+                                ->select('SKU_description')
+                                ->first();
+                            return $product ? trim($product->SKU_description) : '—';
+                        } catch (\Throwable $e) {
+                            return '—';
+                        }
+                    }),
 
                 TextColumn::make('business')
                     ->label('Bisnis')
@@ -79,6 +118,15 @@ class SkuReplacementsTable
                     ->searchable()
                     ->limit(20)
                     ->tooltip(fn ($record) => $record->reason)
+                    ->placeholder('—')
+                    ->toggleable(isToggledHiddenByDefault: true),
+
+                TextColumn::make('notes')
+                    ->label('Catatan')
+                    ->searchable()
+                    ->limit(20)
+                    ->tooltip(fn ($record) => $record->notes)
+                    ->placeholder('—')
                     ->toggleable(isToggledHiddenByDefault: true),
 
                 TextColumn::make('createdBy.name')
@@ -119,6 +167,13 @@ class SkuReplacementsTable
             ->recordActions([
                 ViewAction::make(),
                 EditAction::make(),
+            ])
+            ->headerActions([
+                ImportAction::make()
+                    ->importer(SkuReplacementImporter::class)
+                    ->label('Import CSV')
+                    ->color('primary')
+                    ->icon('heroicon-o-arrow-up-tray'),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([

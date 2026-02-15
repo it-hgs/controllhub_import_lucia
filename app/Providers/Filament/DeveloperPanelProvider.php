@@ -38,6 +38,10 @@ class DeveloperPanelProvider extends PanelProvider
             ->discoverResources(in: app_path('Filament/Developer/Resources'), for: 'App\Filament\Developer\Resources')
             ->discoverPages(in: app_path('Filament/Developer/Pages'), for: 'App\Filament\Developer\Pages')
             ->viteTheme('resources/css/filament/admin/theme.css')
+            ->renderHook(
+                'panels::body.end',
+                fn () => view('components.navigation-loading')
+            )
             ->pages([
                 DocumentationDashboard::class,
             ])

@@ -72,12 +72,31 @@ Displays complete hierarchy with all related data in a visual table format:
 
 **Sections**:
 1. **Basic Info**: Inv Out Code, BKB Code, Date
-2. **Hierarchy Table**: Complete breakdown showing:
-   - Dispatch codes
-   - Invoice numbers
-   - SKU details (code, description, qty, unit)
-   - Pricing comparison (Invoice vs Master)
-   - Margin calculation
+2. **Summary Totals**: Aggregate data showing:
+   - Total Net Value (selling value)
+   - Total Harga Beli (cost)
+   - Overall Margin percentage
+   - Total SKU count
+3. **Hierarchy Table**: Complete breakdown with 12 columns:
+   - **Inv Out Code**: BKB identifier
+   - **Dispatch**: Dispatch document code
+   - **Invoice**: Invoice number
+   - **SO Number**: Sales Order number (new in v1.1)
+   - **Business & SKU**: Business unit and SKU code
+   - **Description**: Product description
+   - **Qty**: Quantity in pieces
+   - **Harga Jual**: Unit selling price
+   - **Harga Beli**: Unit purchase price
+   - **Total Jual**: Total selling value
+   - **Total Beli**: Total purchase cost
+   - **Margin %**: Profit margin percentage (color-coded)
+4. **Invoice Subtotals**: After each invoice group, shows:
+   - SUBTOTAL row with invoice-level aggregates
+   - SKU count per invoice
+   - Total values and margin per invoice
+5. **Action Buttons**:
+   - **Export CSV**: Download as CSV with invoice subtotals
+   - **Print**: Open dedicated print page in new tab
 
 **Pricing Analysis**:
 - **Unit Price (Invoice)**: `invd.unit_price` - Selling price per unit
@@ -86,9 +105,22 @@ Displays complete hierarchy with all related data in a visual table format:
 - **Total Harga Beli**: `SKU_Hargabeli_pcs × unit_quantity` - Total purchase cost
 - **Margin %**: `100 - ((Total Harga Beli / Net Value) × 100)` - Profit margin percentage
 
+**Color-Coded Margins**:
+- **Red** (< 0%): Loss
+- **Orange** (0-10%): Low margin
+- **Yellow** (10-20%): Medium margin
+- **Green** (≥ 20%): Good margin
+
+**Business Filter**: 
+- Joins to `tgu_ms_product_Business` now include `WHERE prod.Business = inv.client` to prevent duplicate SKU rows
+- This ensures each SKU appears once per business unit
+
 ### 3. CSV Export Feature
 
 **Implementation**: Filament v3 Export Action with custom Exporter
+
+#### 3.1 Bulk Export (Table Action)
+Exports all selected records with invoice grouping and subtotals.
 
 **Export Columns**:
 1. Date (`rec_dateupdate`)
@@ -96,15 +128,35 @@ Displays complete hierarchy with all related data in a visual table format:
 3. BKB Code
 4. Dispatch Code (`Dpcth_code_h`)
 5. Invoice Number
-6. SKU (`distributor_stock_keeping_unit`)
-7. Description (`SKU_description`)
-8. Qty (`unit_quantity`)
-9. Unit
-10. Unit Price (Invoice) - formatted with 2 decimals
-11. Harga Beli/Pcs (Master) - formatted with 2 decimals
-12. Net Value (Total Jual) - formatted with 2 decimals
-13. Total Harga Beli - formatted with 2 decimals
-14. Margin % - formatted with 2 decimals and % symbol
+6. SO Number (Sales Order) - **new in v1.1**
+7. SKU (`distributor_stock_keeping_unit`)
+8. Description (`SKU_description`)
+9. Qty (`unit_quantity`)
+10. Unit
+11. Unit Price (Invoice) - formatted with 2 decimals
+12. Harga Beli/Pcs (Master) - formatted with 2 decimals
+13. Net Value (Total Jual) - formatted with 2 decimals
+14. Total Harga Beli - formatted with 2 decimals
+15. Margin % - formatted with 2 decimals and % symbol
+
+**Invoice Subtotals**: 
+- Groups data by invoice number
+- After each invoice group, inserts a SUBTOTAL row showing:
+  - Label: "SUBTOTAL - {invoice_number}"
+  - Total Net Value (sum of all SKUs in that invoice)
+  - Total Harga Beli (sum)
+  - Margin % (calculated from totals)
+  - SKU count
+- Last invoice subtotal handled properly at end of export
+
+#### 3.2 Single Record Export (Detail View)
+Exports one BKB record with all its hierarchy, including invoice subtotals.
+
+**Features**:
+- Same columns as bulk export
+- Includes SO Number in headers and data rows
+- Adds SUBTOTAL rows after each invoice group
+- Subtotal rows show invoice-level aggregates
 
 **Export Query Structure**:
 ```php
@@ -113,13 +165,17 @@ Displays complete hierarchy with all related data in a visual table format:
 ->leftJoin('TGU_dispatch_h as dsp', 'pl.pl_dispaching_h', '=', 'dsp.Dpcth_code_h')
 ->leftJoin('tgu_tr_invoice_h_import as inv', 'dsp.Dpcth_SO', '=', 'inv.invoice_number')
 ->leftJoin('tgu_tr_invoice_d_import as invd', 'inv.invoice_number', '=', 'invd.invoice_number')
-->leftJoin('tgu_ms_product_Business as prod', 'invd.distributor_stock_keeping_unit', '=', 'prod.SKU_Business')
+->leftJoin('tgu_ms_product_Business as prod', function($join) {
+    $join->on('invd.distributor_stock_keeping_unit', '=', 'prod.SKU_Business')
+         ->whereColumn('inv.client', '=', 'prod.Business'); // Business filter
+})
 ->select([
     'bkb.inv_out_code',
     'bkb.BKB_code',
     'bkb.rec_dateupdate',
     'dsp.Dpcth_code_h',
     'inv.invoice_number',
+    'inv.sales_order_number', // SO Number - new
     DB::raw('invd.distributor_stock_keeping_unit as distributor_stock_keeping_unit'),
     DB::raw('prod.SKU_description as SKU_description'),
     DB::raw('invd.unit_quantity as unit_quantity'),
@@ -145,6 +201,7 @@ Displays complete hierarchy with all related data in a visual table format:
 - Success/failure notification
 - Duplicate prevention via `->distinct()`
 - Order by: `inv_out_date DESC, inv_out_code ASC`
+- **Business unit filtering** to prevent SKU duplicates
 
 **Technical Notes**:
 1. **Query Order Reset**: Export query resets any previous ORDER BY clauses to prevent SQL errors
@@ -156,8 +213,59 @@ Displays complete hierarchy with all related data in a visual table format:
    - `distributor_stock_keeping_unit` (not `sku`)
    - `SKU_description` (not `description`)
    - `unit_quantity` (not `qty`)
+   - `sales_order_number` for SO Number
 
 3. **Data Type Handling**: No CAST required for SQL Server - direct field access works
+
+4. **Business Filter**: CRITICAL - ProductBusiness join MUST include Business filter:
+   ```php
+   ->whereColumn('inv.client', '=', 'prod.Business')
+   ```
+   Without this, each SKU will appear multiple times (once per business unit in master data).
+
+### 4. Print Feature
+
+**Implementation**: Standalone blade page with dedicated route
+
+**Route**: `/admin/sku-histories/{inv_out_code}/print`
+
+**File**: `resources/views/filament/resources/sku-histories/print.blade.php`
+
+**Features**:
+- **A4 Landscape** page setup with 8mm margins
+- **Auto-print** on page load (`window.print()`)
+- **No Filament dependencies** - pure HTML/CSS
+- **Compact font sizing** (8.5-9px) for data density
+- **Complete data display**: All hierarchy rows expanded (no collapsing)
+- **Header section**: Inv Out Code, BKB Code, dates
+- **Summary box**: Total Net Value, Total Harga Beli, Margin %, SKU Count
+- **Full data table** (12 columns):
+  - Inv Out Code, Dispatch, Invoice, SO Number
+  - Business & SKU, Description, Qty
+  - Harga Jual, Harga Beli, Total Jual, Total Beli, Margin %
+- **Invoice subtotals**: SUBTOTAL rows after each invoice group
+- **Color-coded margins**: Same as infolist (red/orange/yellow/green)
+- **Print controls**: 
+  - "Cetak" button (hidden on print)
+  - "Kembali" button (hidden on print)
+
+**Access**: 
+- Button in detail view infolist (ViewSkuHistory page)
+- Opens in new browser tab
+- Uses `->openUrlInNewTab()` Filament action method
+
+**Data Source**: Calls `SkuHistoryInfolist::getHierarchyData($record)` to get same data as infolist
+
+**Print Styling**:
+```css
+@page {
+    size: A4 landscape;
+    margin: 8mm;
+}
+@media print {
+    .no-print { display: none; }
+}
+```
 
 ## Common Issues and Solutions
 
@@ -190,6 +298,35 @@ Displays complete hierarchy with all related data in a visual table format:
 - Don't remove WHERE clauses from table query
 - Keep `defaultSort()` for proper table ordering
 
+### 5. Duplicate SKU Rows (CRITICAL)
+**Problem**: Each SKU appears multiple times with same data in detail view or export
+
+**Root Cause**: `tgu_ms_product_Business` table contains same SKU multiple times for different business units (e.g., SKU "ABC123" exists for Business "TGU01", "TGU02", etc.). Without filtering, left join returns all matching rows.
+
+**Solution**: ALWAYS filter ProductBusiness join by Business column:
+```php
+->leftJoin('tgu_ms_product_Business as prod', function($join) {
+    $join->on('invd.distributor_stock_keeping_unit', '=', 'prod.SKU_Business')
+         ->whereColumn('inv.client', '=', 'prod.Business');
+})
+```
+
+**Files Affected**:
+- `SkuHistoryInfolist.php` (detail view query)
+- `SkuHistoriesTable.php` (bulk export query)
+- `ViewSkuHistory.php` (single record export - already filtered via infolist)
+
+**Pattern**: This issue can affect ANY query joining to ProductBusiness table. Always verify Business filter is present.
+
+### 6. Print Page Shows Notifications Instead of Data
+**Problem**: Using `window.print()` on Filament page shows Livewire notification toasts instead of actual data
+
+**Solution**: Create standalone blade view without Filament/Livewire components:
+- Dedicated route: `/admin/sku-histories/{inv_out_code}/print`
+- Pure HTML/CSS page with inline styles
+- Open in new tab via `->openUrlInNewTab()`
+- Don't use `@media print` CSS on Filament pages
+
 ## Performance Considerations
 
 1. **Distinct Clause**: Required but may impact performance on large datasets
@@ -213,6 +350,24 @@ Displays complete hierarchy with all related data in a visual table format:
 
 ## Change Log
 
+### 2026-02-12
+- **Invoice Subtotals**: Added per-invoice aggregate rows in infolist hierarchy table
+- **Invoice Subtotals in Exports**: Implemented grouped subtotals in both bulk and single record CSV exports
+- **SO Number Column**: Added Sales Order number to infolist table (12th column) and all CSV exports
+- **Print Feature**: Created dedicated print page (`print.blade.php`) with:
+  - Standalone route: `/admin/sku-histories/{inv_out_code}/print`
+  - A4 landscape layout with auto-print
+  - Full hierarchy with invoice subtotals
+  - Color-coded margins and summary box
+- **Business Filter Fix**: Added `whereColumn` filter on ProductBusiness join to prevent duplicate SKU rows
+- **Files Modified**:
+  - `SkuHistoryInfolist.php` - Added invoice_totals, sales_order_number, Business filter
+  - `hierarchy-table.blade.php` - Added SO Number column, subtotal rows
+  - `SkuHistoriesTable.php` - Added grouped subtotals to bulk export, Business filter
+  - `ViewSkuHistory.php` - Added SO Number to single export, print button
+  - `print.blade.php` (NEW) - Standalone print page
+  - `routes/web.php` - Added print route
+
 ### 2026-02-01
 - Implemented Filament v3 Export System
 - Fixed duplicate ORDER BY SQL errors
@@ -222,6 +377,6 @@ Displays complete hierarchy with all related data in a visual table format:
 - Documentation created
 
 ---
-**Last Updated**: February 1, 2026
-**Version**: 1.0
+**Last Updated**: February 12, 2026
+**Version**: 1.1
 **Module Status**: Active - Production Ready

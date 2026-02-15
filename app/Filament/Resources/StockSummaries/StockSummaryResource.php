@@ -118,14 +118,14 @@ class StockSummaryResource extends Resource
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                SelectFilter::make('area_code')
-                    ->label('Area')
-                    ->options(fn () => StockSummary::whereNotNull('area_code')
-                        ->distinct()
-                        ->pluck('area_name', 'area_code')
-                        ->filter()
-                        ->toArray())
-                    ->searchable(),
+                // SelectFilter::make('area_code')
+                //     ->label('Area')
+                //     ->options(fn () => StockSummary::whereNotNull('area_code')
+                //         ->distinct()
+                //         // ->pluck('area_name', 'area_code')
+                //         // ->filter()
+                //         ->toArray())
+                //     ->searchable(),
                     
                 SelectFilter::make('warehouse_id')
                     ->label('Warehouse')

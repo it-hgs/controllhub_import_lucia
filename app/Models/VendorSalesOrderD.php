@@ -50,6 +50,7 @@ class VendorSalesOrderD extends Model
         'discount_percentage',
         'line_net_value',
         'vendor_last_updated_at',
+        'import_filename',
         // Validation
         'is_sku_valid',
         'is_stock_available',

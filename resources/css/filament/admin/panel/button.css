@@ -1,0 +1,26 @@
+/* Base Button Style */
+.fi-btn {
+    @apply transition-all duration-300 rounded-xl shadow-md 
+           hover:-translate-y-0.5 hover:shadow-lg active:translate-y-0 active:shadow-sm;
+}
+
+/* Primary Button - Glassy Gradient */
+.fi-btn-primary {
+    @apply bg-primary-600/90 backdrop-blur-md border-primary-500/50 
+           hover:bg-primary-500 hover:border-primary-400
+           dark:bg-primary-500/80 dark:border-primary-400/50 dark:hover:bg-primary-400/90;
+    box-shadow: 0 4px 15px -3px rgba(var(--primary-500), 0.3);
+}
+
+/* Secondary/Gray Button - Glass Effect */
+.fi-btn-gray {
+    @apply bg-white/10 backdrop-blur-md border-white/20 text-gray-700
+           hover:bg-white/20 hover:border-white/30 hover:text-gray-900
+           dark:bg-gray-800/30 dark:border-white/10 dark:text-gray-200 dark:hover:bg-gray-700/50;
+}
+
+/* Outlined Button */
+.fi-btn-outlined {
+    @apply bg-transparent border-current backdrop-blur-sm
+           hover:bg-white/5;
+}

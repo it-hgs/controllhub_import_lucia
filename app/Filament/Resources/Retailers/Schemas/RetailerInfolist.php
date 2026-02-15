@@ -219,7 +219,16 @@ class RetailerInfolist
                             
                         TextEntry::make('tax_registration_date')
                             ->label('Tanggal Registrasi Pajak')
-                            ->date()
+                            ->formatStateUsing(function ($state) {
+                                if (!$state || $state === '0' || $state === 0) {
+                                    return 'Tanggal belum terisi';
+                                }
+                                try {
+                                    return \Carbon\Carbon::parse($state)->format('d M Y');
+                                } catch (\Exception $e) {
+                                    return 'Format tanggal tidak valid';
+                                }
+                            })
                             ->placeholder('Tanggal belum terisi'),
                             
                         TextEntry::make('tax_name')

@@ -2,9 +2,20 @@
     <div class="space-y-6">
         {{-- Info Section --}}
         <div class="fi-section rounded-xl bg-white shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
-            <div class="fi-section-header flex items-center gap-3 px-6 py-4">
-                <x-heroicon-o-cube class="w-6 h-6 text-primary-500" />
-                <h3 class="text-lg font-semibold text-gray-950 dark:text-white">Informasi Stock</h3>
+            <div class="fi-section-header flex items-center justify-between gap-3 px-6 py-4">
+                <div class="flex items-center gap-3">
+                    <x-heroicon-o-cube class="w-6 h-6 text-primary-500" />
+                    <h3 class="text-lg font-semibold text-gray-950 dark:text-white">Informasi Stock</h3>
+                </div>
+                <x-filament::button
+                    tag="a"
+                    href="{{ route('filament.admin.pages.stock-rack-detail', ['sku' => $sku, 'area' => $area]) }}"
+                    color="success"
+                    size="sm"
+                    icon="heroicon-o-queue-list"
+                >
+                    Lihat Stock per Rack
+                </x-filament::button>
             </div>
             
             <div class="fi-section-content px-6 pb-6">

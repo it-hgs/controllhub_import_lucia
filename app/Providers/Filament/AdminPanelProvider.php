@@ -51,6 +51,10 @@ class AdminPanelProvider extends PanelProvider
                 'panels::head.end',
                 fn () => \Illuminate\Support\Facades\Blade::render('@vite([\'resources/js/app.js\'])')
             )
+            ->renderHook(
+                'panels::body.end',
+                fn () => view('components.navigation-loading')
+            )
             ->pages([
                 Dashboard::class,
             ])
