@@ -840,14 +840,22 @@ class SalesOrderHSTable
                         return $query;
                     }),
                 
-                // SelectFilter::make('vendor_status')
-                //     ->label('Status Vendor')
-                //     ->options([
-                //         'Closed' => 'Closed',
-                //         'Rejected' => 'Rejected',
-                //         'Draft' => 'Draft',
-                //         'Credit Check' => 'Credit Check',
-                //     ]),
+                SelectFilter::make('vendor_status')
+                    ->label('Status Vendor')
+                    ->options([
+                        'Closed' => 'Closed',
+                        'Rejected' => 'Rejected',
+                        'Sent' => 'Sent',
+                        'Draft' => 'Draft',
+                    ])
+                    ->query(function ($query, $state) {
+                        if ($state['value']) {
+                            return $query->whereHas('header', function ($q) use ($state) {
+                                $q->where('vendor_status', $state['value']);
+                            });
+                        }
+                        return $query;
+                    }),
             ])
             ->headerActions([
                 Action::make('importHeaderDetail')

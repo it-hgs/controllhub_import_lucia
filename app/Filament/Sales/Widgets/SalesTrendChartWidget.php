@@ -13,15 +13,12 @@ class SalesTrendChartWidget extends ChartWidget
     protected int|string|array $columnSpan = 1;
     protected ?string $maxHeight = '300px';
     protected static ?int $sort = 1;
-    
-    // Use custom view with granularity buttons
-    protected string $view = 'filament.sales.widgets.sales-trend-chart-widget';
 
     public ?string $filterStartDate = null;
     public ?string $filterEndDate = null;
     
-    // Granularity: year, month, week, day
-    public string $granularity = 'month';
+    // Use built-in ChartWidget filter for granularity
+    public ?string $filter = 'month';
 
     public function mount(): void
     {
@@ -38,19 +35,25 @@ class SalesTrendChartWidget extends ChartWidget
     }
     
     /**
-     * Change granularity and refresh chart
+     * Built-in filter dropdown for granularity
      */
-    public function setGranularity(string $granularity): void
+    protected function getFilters(): ?array
     {
-        $this->granularity = $granularity;
-        $this->updateChartData();
+        return [
+            'month' => 'Bulanan',
+            'year' => 'Tahunan',
+            'week' => 'Mingguan',
+            'day' => 'Harian',
+        ];
     }
 
     protected function getData(): array
     {
         try {
+            $granularity = $this->filter ?? 'month';
+            
             // Get format based on granularity
-            $dateFormat = match($this->granularity) {
+            $dateFormat = match($granularity) {
                 'year' => 'yyyy',
                 'month' => 'yyyy-MM',
                 'week' => 'yyyy-ww',  // ISO week
@@ -92,8 +95,8 @@ class SalesTrendChartWidget extends ChartWidget
             $creditSales = $allPeriods->map(fn($p) => round(($creditData[$p]->total_sales ?? 0) / 1000000, 1))->toArray();
             
             // Format labels for display
-            $formattedLabels = $allPeriods->map(function($period) {
-                return match($this->granularity) {
+            $formattedLabels = $allPeriods->map(function($period) use ($granularity) {
+                return match($granularity) {
                     'year' => $period,
                     'month' => Carbon::createFromFormat('Y-m', $period)->format('M Y'),
                     'week' => 'W' . substr($period, -2) . ' ' . substr($period, 0, 4),
@@ -136,15 +139,7 @@ class SalesTrendChartWidget extends ChartWidget
         $start = Carbon::parse($this->filterStartDate);
         $end = Carbon::parse($this->filterEndDate);
         
-        $granularityLabel = match($this->granularity) {
-            'year' => 'Tahunan',
-            'month' => 'Bulanan',
-            'week' => 'Mingguan',
-            'day' => 'Harian',
-            default => 'Bulanan',
-        };
-        
-        return "Invoice Trend - {$granularityLabel} (" . $start->format('d M') . ' - ' . $end->format('d M Y') . ')';
+        return 'Invoice Trend (' . $start->format('d M') . ' - ' . $end->format('d M Y') . ')';
     }
 
     protected function getType(): string

@@ -46,7 +46,7 @@
                                     </span>
                                 </td>
                                 <td class="py-2 px-3 text-right font-medium text-emerald-600 dark:text-emerald-400">
-                                    Rp {{ number_format($product->total_sales / 1000000, 1) }} Jt
+                                    Rp {{ number_format($product->total_sales, 0, ',', '.') }}
                                 </td>
                             </tr>
                         @endforeach

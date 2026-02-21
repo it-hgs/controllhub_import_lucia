@@ -35,19 +35,21 @@ class TopProductsWidget extends Widget
     public function products(): array
     {
         try {
+            // Data dari warehouse tables (gudang) - inv_out_price sudah total per line
+            // Flow: inv_out_h -> inv_out_d -> product master
             return DB::connection('sqlsrv_tgu')
-                ->table('Tr_Invoice_Main as i')
-                ->join('Tr_Invoice_main_product as p', 'i.Tr_Inv_Main_Code', '=', 'p.Tr_Inv_Main_Code')
-                ->leftJoin('tgu_ms_product_Business as pb', 'p.Ms_SKU', '=', 'pb.SKU_Business')
+                ->table('TGU_tr_inv_out_h as h')
+                ->join('TGU_tr_inv_out_d as d', 'h.inv_out_code', '=', 'd.inv_out_code')
+                ->leftJoin('tgu_ms_product_Business as pb', 'd.inv_out_partbusinesscode', '=', 'pb.SKU_Business')
                 ->select([
-                    'p.Ms_SKU as product_code',
+                    'd.inv_out_partbusinesscode as product_code',
                 ])
-                ->selectRaw("COALESCE(pb.SKU_description, CONCAT('SKU-', p.Ms_SKU)) as product_name")
-                ->selectRaw('SUM(p.Qty_in) as total_qty')
-                ->selectRaw('SUM(p.Inv_Value) as total_sales')
-                ->whereBetween('i.Date_Inv_Main', [$this->filterStartDate, $this->filterEndDate])
-                ->groupByRaw("p.Ms_SKU, COALESCE(pb.SKU_description, CONCAT('SKU-', p.Ms_SKU))")
-                ->orderByRaw('SUM(p.Inv_Value) DESC')
+                ->selectRaw("COALESCE(pb.SKU_description, CONCAT('SKU-', d.inv_out_partbusinesscode)) as product_name")
+                ->selectRaw('SUM(d.inv_out_qty) as total_qty')
+                ->selectRaw('SUM(d.inv_out_price) as total_sales')
+                ->whereBetween('h.inv_out_date', [$this->filterStartDate, $this->filterEndDate])
+                ->groupByRaw("d.inv_out_partbusinesscode, COALESCE(pb.SKU_description, CONCAT('SKU-', d.inv_out_partbusinesscode))")
+                ->orderByRaw('SUM(d.inv_out_price) DESC')
                 ->limit(10)
                 ->get()
                 ->toArray();
