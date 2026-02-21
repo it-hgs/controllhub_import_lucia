@@ -27,7 +27,7 @@ class RetailerForm
 
                         TextInput::make('business_name')
                             ->label('Nama Toko')
-                            ->required()
+                            // ->required()
                             ->maxLength(500),
 
                         TextInput::make('company_registration_number')

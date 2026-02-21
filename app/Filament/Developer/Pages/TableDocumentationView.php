@@ -2,7 +2,7 @@
 
 namespace App\Filament\Developer\Pages;
 
-use App\Models\DocDomeTable;
+use App\Models\DomeDocTable;
 use BackedEnum;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
@@ -17,11 +17,11 @@ class TableDocumentationView extends Page
 
     protected static bool $shouldRegisterNavigation = false;
 
-    public ?DocDomeTable $record = null;
+    public ?DomeDocTable $record = null;
 
-    public function mount(int|DocDomeTable $record): void
+    public function mount(int|DomeDocTable $record): void
     {
-        $this->record = $record instanceof DocDomeTable ? $record : DocDomeTable::findOrFail($record);
+        $this->record = $record instanceof DomeDocTable ? $record : DomeDocTable::findOrFail($record);
     }
 
     public function getTitle(): string

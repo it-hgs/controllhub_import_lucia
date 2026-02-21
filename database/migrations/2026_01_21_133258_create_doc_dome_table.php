@@ -29,6 +29,7 @@ return new class extends Migration
             $table->string('display_name', 255);
             $table->string('connection', 50)->default('mysql'); // mysql, sqlsrv_tgu, mysql_hr
             $table->text('purpose')->nullable(); // Why this table exists
+            $table->json('fields')->nullable(); // Added from add_fields_column - Structured field docs
             $table->longText('columns_doc')->nullable(); // Markdown: column explanations
             $table->longText('relations_doc')->nullable(); // Markdown: relationships
             $table->longText('indexes_doc')->nullable(); // Markdown: indexes & performance

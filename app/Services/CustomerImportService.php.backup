@@ -1,0 +1,365 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Customer;
+use App\Models\CustomerImport;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Illuminate\Http\UploadedFile;
+
+class CustomerImportService
+{
+    /**
+     * Import customers from CSV file
+     */
+    public function importFromCsv(UploadedFile $file, string $source = 'manual'): array
+    {
+        $batchId = $this->generateBatchId();
+        $imported = 0;
+        $errors = [];
+
+        try {
+            $handle = fopen($file->getRealPath(), 'r');
+            
+            // Skip header row
+            $header = fgetcsv($handle);
+            
+            $rowNumber = 1;
+            while (($row = fgetcsv($handle)) !== false) {
+                $rowNumber++;
+                
+                try {
+                    // Map CSV columns to fields
+                    $data = $this->mapCsvRow($header, $row);
+                    
+                    // Validate required fields
+                    if (empty($data['retailer_code'])) {
+                        $errors[] = "Row {$rowNumber}: retailer_code is required";
+                        continue;
+                    }
+                    
+                    if (empty($data['name'])) {
+                        $errors[] = "Row {$rowNumber}: name is required";
+                        continue;
+                    }
+                    
+                    // Check for duplicate in same batch
+                    $existing = CustomerImport::where('import_batch_id', $batchId)
+                        ->where('retailer_code', $data['retailer_code'])
+                        ->first();
+                    
+                    if ($existing) {
+                        $errors[] = "Row {$rowNumber}: Duplicate retailer_code {$data['retailer_code']} in upload";
+                        continue;
+                    }
+                    
+                    // Create import record
+                    CustomerImport::create([
+                        'import_batch_id' => $batchId,
+                        'source' => $source,
+                        'retailer_code' => $data['retailer_code'],
+                        'name' => $data['name'],
+                        'address' => $data['address'] ?? null,
+                        'city' => $data['city'] ?? null,
+                        'phone' => $data['phone'] ?? null,
+                        'mobile' => $data['mobile'] ?? null,
+                        'email' => $data['email'] ?? null,
+                        'pic_name' => $data['pic_name'] ?? null,
+                        'latitude' => $data['latitude'] ?? null,
+                        'longitude' => $data['longitude'] ?? null,
+                        'credit_limit' => $data['credit_limit'] ?? 0,
+                        'store_type' => $data['store_type'] ?? 'cash',
+                        'status' => 'pending',
+                    ]);
+                    
+                    $imported++;
+                    
+                } catch (\Exception $e) {
+                    $errors[] = "Row {$rowNumber}: " . $e->getMessage();
+                    Log::error("Customer import row error", [
+                        'row' => $rowNumber,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+            
+            fclose($handle);
+            
+            // After import, match existing customers
+            $this->matchExistingCustomers($batchId);
+            
+        } catch (\Exception $e) {
+            Log::error("Customer import failed", [
+                'batch_id' => $batchId,
+                'error' => $e->getMessage(),
+            ]);
+            
+            throw $e;
+        }
+        
+        return [
+            'batch_id' => $batchId,
+            'imported' => $imported,
+            'errors' => $errors,
+            'success' => $imported > 0,
+        ];
+    }
+
+    /**
+     * Map CSV row to data array
+     */
+    protected function mapCsvRow(array $header, array $row): array
+    {
+        $data = [];
+        
+        foreach ($header as $index => $column) {
+            $column = strtolower(trim($column));
+            $value = $row[$index] ?? null;
+            
+            // Map column names (flexible matching)
+            $fieldMap = [
+                'retailer_code' => ['retailer_code', 'code', 'customer_code', 'kode'],
+                'name' => ['name', 'customer_name', 'nama', 'business_name'],
+                'address' => ['address', 'alamat'],
+                'city' => ['city', 'kota'],
+                'phone' => ['phone', 'telephone', 'telp', 'telepon'],
+                'mobile' => ['mobile', 'hp', 'handphone'],
+                'email' => ['email', 'e-mail'],
+                'pic_name' => ['pic_name', 'pic', 'contact_person', 'cp'],
+                'latitude' => ['latitude', 'lat'],
+                'longitude' => ['longitude', 'lng', 'long'],
+                'credit_limit' => ['credit_limit', 'limit', 'kredit'],
+                'store_type' => ['store_type', 'type', 'tipe'],
+            ];
+            
+            foreach ($fieldMap as $field => $aliases) {
+                if (in_array($column, $aliases)) {
+                    $data[$field] = trim($value);
+                    break;
+                }
+            }
+        }
+        
+        return $data;
+    }
+
+    /**
+     * Match imported records with existing customers
+     */
+    public function matchExistingCustomers(string $batchId): int
+    {
+        $imports = CustomerImport::where('import_batch_id', $batchId)
+            ->whereNull('existing_customer_id')
+            ->get();
+        
+        $matched = 0;
+        
+        foreach ($imports as $import) {
+            $existing = Customer::where('retailer_code', $import->retailer_code)->first();
+            
+            if ($existing) {
+                $import->update([
+                    'existing_customer_id' => $existing->id,
+                ]);
+                
+                // Detect changes
+                $this->detectChanges($import);
+                
+                $matched++;
+            }
+        }
+        
+        return $matched;
+    }
+
+    /**
+     * Detect changes between import and existing customer
+     */
+    public function detectChanges(CustomerImport $import): void
+    {
+        if (! $import->existing_customer_id) {
+            return;
+        }
+        
+        $existing = $import->existingCustomer;
+        $changes = [];
+        
+        $fieldsToCompare = [
+            'name',
+            'address',
+            'city',
+            'phone',
+            'mobile',
+            'email',
+            'pic_name',
+            'latitude',
+            'longitude',
+            'credit_limit',
+            'store_type',
+        ];
+        
+        foreach ($fieldsToCompare as $field) {
+            $oldValue = $existing->$field;
+            $newValue = $import->$field;
+            
+            // Normalize for comparison
+            $oldValue = $this->normalizeValue($oldValue);
+            $newValue = $this->normalizeValue($newValue);
+            
+            if ($oldValue !== $newValue) {
+                $changes[$field] = [
+                    'old' => $oldValue,
+                    'new' => $newValue,
+                ];
+            }
+        }
+        
+        if (! empty($changes)) {
+            $import->update([
+                'changes_detected' => $changes,
+            ]);
+        }
+    }
+
+    /**
+     * Normalize value for comparison
+     */
+    protected function normalizeValue($value): ?string
+    {
+        if (is_null($value) || $value === '') {
+            return null;
+        }
+        
+        return trim((string) $value);
+    }
+
+    /**
+     * Approve import and sync to master
+     */
+    public function approveImport(CustomerImport $import, int $userId): bool
+    {
+        DB::beginTransaction();
+        
+        try {
+            $import->update([
+                'status' => 'approved',
+                'approved_by' => $userId,
+                'approved_at' => now(),
+            ]);
+            
+            // Sync to master via CustomerSyncService
+            app(CustomerSyncService::class)->syncToMaster($import, $userId);
+            
+            DB::commit();
+            
+            Log::info("Customer import approved", [
+                'import_id' => $import->id,
+                'retailer_code' => $import->retailer_code,
+                'approved_by' => $userId,
+            ]);
+            
+            return true;
+            
+        } catch (\Exception $e) {
+            DB::rollBack();
+            
+            Log::error("Customer import approval failed", [
+                'import_id' => $import->id,
+                'error' => $e->getMessage(),
+            ]);
+            
+            throw $e;
+        }
+    }
+
+    /**
+     * Reject import
+     */
+    public function rejectImport(CustomerImport $import, int $userId, string $reason): bool
+    {
+        try {
+            $import->update([
+                'status' => 'rejected',
+                'rejection_reason' => $reason,
+            ]);
+            
+            Log::info("Customer import rejected", [
+                'import_id' => $import->id,
+                'retailer_code' => $import->retailer_code,
+                'rejected_by' => $userId,
+                'reason' => $reason,
+            ]);
+            
+            return true;
+            
+        } catch (\Exception $e) {
+            Log::error("Customer import rejection failed", [
+                'import_id' => $import->id,
+                'error' => $e->getMessage(),
+            ]);
+            
+            throw $e;
+        }
+    }
+
+    /**
+     * Bulk approve imports
+     */
+    public function bulkApprove(array $importIds, int $userId): array
+    {
+        $results = [
+            'success' => 0,
+            'failed' => 0,
+            'errors' => [],
+        ];
+        
+        foreach ($importIds as $importId) {
+            try {
+                $import = CustomerImport::findOrFail($importId);
+                
+                if ($import->status !== 'pending') {
+                    $results['errors'][] = "Import #{$importId} is not pending";
+                    $results['failed']++;
+                    continue;
+                }
+                
+                $this->approveImport($import, $userId);
+                $results['success']++;
+                
+            } catch (\Exception $e) {
+                $results['errors'][] = "Import #{$importId}: " . $e->getMessage();
+                $results['failed']++;
+            }
+        }
+        
+        return $results;
+    }
+
+    /**
+     * Generate unique batch ID
+     */
+    protected function generateBatchId(): string
+    {
+        return 'BATCH-' . now()->format('YmdHis') . '-' . Str::random(6);
+    }
+
+    /**
+     * Get import summary by batch
+     */
+    public function getBatchSummary(string $batchId): array
+    {
+        $imports = CustomerImport::where('import_batch_id', $batchId)->get();
+        
+        return [
+            'total' => $imports->count(),
+            'new_customers' => $imports->where('existing_customer_id', null)->count(),
+            'updates' => $imports->where('existing_customer_id', '!=', null)->count(),
+            'pending' => $imports->where('status', 'pending')->count(),
+            'approved' => $imports->where('status', 'approved')->count(),
+            'rejected' => $imports->where('status', 'rejected')->count(),
+            'with_changes' => $imports->filter(fn($i) => !empty($i->changes_detected))->count(),
+        ];
+    }
+}

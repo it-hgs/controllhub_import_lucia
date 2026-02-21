@@ -1,0 +1,10 @@
+@import '../../../../vendor/filament/filament/resources/css/theme.css';
+@import '../../app.css';
+@source '../../../../vendor/diogogpinto/filament-auth-ui-enhancer/resources/**/*.blade.php';
+@source '../../../../app/Filament/Sales/**/*';
+@source '../../../../resources/views/filament/sales/**/*';
+
+/* Sales Panel Custom Styles */
+:root {
+    --sales-primary: #10b981; /* Emerald */
+}

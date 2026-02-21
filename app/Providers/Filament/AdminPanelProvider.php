@@ -42,6 +42,7 @@ class AdminPanelProvider extends PanelProvider
             ])
             ->sidebarCollapsibleOnDesktop()
             ->userMenu(position: UserMenuPosition::Sidebar)
+            ->spa()
             ->databaseNotifications()
             ->databaseNotificationsPolling('5s')
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
@@ -75,8 +76,10 @@ class AdminPanelProvider extends PanelProvider
                 'Vendor SO & Draft Ready',
                 'Invoice Management',
                 'Finance',
-                'Import',
+                'Analytics',
+                'Warehouse',
                 'History',
+                'Master Data',
                 'App Settings',
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')

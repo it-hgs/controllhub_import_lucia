@@ -35,36 +35,63 @@ class StockDetail extends Page
     protected function loadStockData(): void
     {
         // Get stock data from RCM (exclude Transit location)
+        // Query matches Stock Realtime logic for consistency
         $result = DB::connection('sqlsrv_tgu')
             ->selectOne("
                 SELECT 
-                    sub.ms_product_business_order_code as product_code,
-                    sub.rec_areacode as area_code,
-                    MAX(sub.rec_comcode) as area_name,
-                    SUM(sub.Stock_akhir) as current_stock,
-                    COUNT(DISTINCT sub.ms_rack_code) as rack_count,
-                    MAX(sub.rec_dateupdate) as last_updated
+                    product_code,
+                    area_code,
+                    MAX(area_name) as area_name,
+                    SUM(Stock_akhir) as current_stock,
+                    COUNT(DISTINCT rack_code) as rack_count,
+                    MAX(last_updated) as last_updated
                 FROM (
-                    SELECT
-                        rack.ms_product_business_order_code,
-                        rack.rec_areacode,
-                        rack.rec_comcode,
-                        rack.ms_rack_code,
-                        rack.Stock_akhir,
-                        rack.rec_dateupdate,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY rack.ms_product_business_order_code, rack.rec_areacode, rack.ms_rack_code
-                            ORDER BY rack.rec_dateupdate DESC
-                        ) AS RN
-                    FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
-                    WHERE rack.rec_status = '1'
-                      AND rack.ms_product_business_order_code = ?
-                      AND rack.rec_areacode = ?
-                      AND rack.ms_rack_code NOT LIKE '%Transit%'
-                ) sub
-                WHERE sub.RN = 1 AND sub.Stock_akhir > 0
-                GROUP BY sub.ms_product_business_order_code, sub.rec_areacode
-            ", [$this->sku, $this->area]);
+                    SELECT 
+                        racksku.ms_product_business_order_code as product_code,
+                        racksku.rec_areacode as area_code,
+                        racksku.rec_comcode as area_name,
+                        racksku.ms_rack_code as rack_code,
+                        racksku.Stock_akhir,
+                        racksku.rec_dateupdate as last_updated
+                    FROM (
+                        SELECT
+                            rack.ms_rack_code,
+                            rack.ms_product_business_code,
+                            rack.ms_product_business_order_code,
+                            rack.ms_product_code,
+                            rack.rec_areacode,
+                            rack.rec_comcode,
+                            rack.Stock_akhir,
+                            rack.rec_dateupdate,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_product_code, rack.ms_rack_code
+                                ORDER BY rack.rec_dateupdate DESC
+                            ) AS RN
+                        FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
+                        WHERE rack.ms_product_business_order_code = ?
+                          AND rack.rec_areacode = ?
+                          AND rack.ms_rack_code != 'Transit'
+                    ) racksku
+                    INNER JOIN tgu_ms_rack_internal orackinternal 
+                        ON racksku.ms_rack_code = orackinternal.rack_internal_code
+                        AND orackinternal.rack_active != 0
+                        AND orackinternal.rack_branch = ?
+                    INNER JOIN (
+                        SELECT 
+                            SKU_Business,
+                            SKU_default,
+                            SKU_description,
+                            ROW_NUMBER() OVER (PARTITION BY SKU_Business ORDER BY SKU_description) AS ProductRN
+                        FROM tgu_ms_product_Business WITH (NOLOCK)
+                    ) oproduct 
+                        ON racksku.ms_product_business_code = oproduct.SKU_default
+                        AND racksku.ms_product_business_order_code = oproduct.SKU_Business
+                        AND oproduct.ProductRN = 1
+                    WHERE racksku.RN = 1
+                      AND racksku.Stock_akhir != 0
+                ) rack_stock
+                GROUP BY product_code, area_code
+            ", [$this->sku, $this->area, $this->area]);
             
         $this->stockData = $result;
         

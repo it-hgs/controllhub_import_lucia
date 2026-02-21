@@ -2,7 +2,7 @@
 
 namespace App\Filament\Developer\Pages;
 
-use App\Models\DocDomeErd;
+use App\Models\DomeDocErd;
 use BackedEnum;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
@@ -17,16 +17,16 @@ class ErdView extends Page
 
     protected static bool $shouldRegisterNavigation = false;
 
-    public ?DocDomeErd $record = null;
+    public ?DomeDocErd $record = null;
 
-    public function mount(int|DocDomeErd $record): void
+    public function mount(int|DomeDocErd $record): void
     {
-        $this->record = $record instanceof DocDomeErd ? $record : DocDomeErd::findOrFail($record);
+        $this->record = $record instanceof DomeDocErd ? $record : DomeDocErd::findOrFail($record);
     }
 
     public function getTitle(): string
     {
-        return $this->record?->name ?? 'ERD Detail';
+        return $this->record?->title ?? 'ERD Detail';
     }
 
     public function getBreadcrumbs(): array
@@ -34,7 +34,7 @@ class ErdView extends Page
         return [
             url('/developer/dashboard') => 'Dashboard',
             url('/developer/erds-list') => 'ERD Diagrams',
-            '#' => $this->record?->name ?? 'ERD',
+            '#' => $this->record?->title ?? 'ERD',
         ];
     }
 

@@ -2,7 +2,7 @@
 
 namespace App\Filament\Developer\Pages;
 
-use App\Models\DocDomeErd;
+use App\Models\DomeDocErd;
 use BackedEnum;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
@@ -27,7 +27,7 @@ class ErdsList extends Page
 
     public function mount(): void
     {
-        $this->erds = DocDomeErd::orderBy('name')->get();
+        $this->erds = DomeDocErd::orderBy('title')->get();
     }
 
     public function getScopeColor(string $scope): string

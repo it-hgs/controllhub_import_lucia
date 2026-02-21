@@ -4,6 +4,13 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
+/**
+ * CONSOLIDATED MIGRATION: invoice_ready_d table
+ * 
+ * Merged from:
+ * - 2026_02_08_120100_create_invoice_ready_d_table.php (base)
+ * - 2026_02_10_111930_add_sku_change_note_to_invoice_ready_d.php
+ */
 return new class extends Migration
 {
     public function up(): void
@@ -17,8 +24,8 @@ return new class extends Migration
                 ->cascadeOnDelete()
                 ->comment('FK ke invoice_ready_h');
 
-            // Source Reference - Link ke Vendor Sales Order Detail
-            $table->string('vendor_so_code', 50)->comment('FK ke vendor_sales_order_h.code');
+            // Source Reference
+            $table->string('vendor_so_code', 50)->index()->comment('FK ke vendor_sales_order_h.code');
             $table->foreignId('vendor_so_detail_id')->nullable()
                 ->comment('FK ke vendor_sales_order_d.id');
 
@@ -27,8 +34,10 @@ return new class extends Migration
             $table->integer('line_number')->nullable()->comment('Line number dari CSV');
 
             // Product Information
-            $table->string('distributor_stock_keeping_unit', 50)->nullable()->comment('SKU/DSKU');
+            $table->string('distributor_stock_keeping_unit', 50)->nullable()->index()->comment('SKU/DSKU');
             $table->string('principal_stock_keeping_unit', 50)->nullable()->comment('PSKU');
+            $table->string('original_sku', 50)->nullable(); // Added from add_sku_change_note
+            $table->text('sku_change_note')->nullable(); // Added from add_sku_change_note
             $table->string('product_name', 200)->nullable()->comment('Nama produk');
             $table->string('unit', 50)->nullable()->comment('Unit type (CTN, PCS)');
 
@@ -37,7 +46,7 @@ return new class extends Migration
             $table->integer('original_unit_quantity')->nullable();
             $table->string('eaches_quantity', 200)->nullable()->comment('Quantity in eaches');
 
-            // Pricing - Dari perhitungan discount
+            // Pricing
             $table->decimal('unit_price', 18, 3)->default(0)->comment('Price per unit');
             $table->decimal('gross_value', 18, 3)->default(0)->comment('Gross value (before discount)');
             $table->decimal('original_gross_value', 18, 2)->nullable();
@@ -48,12 +57,12 @@ return new class extends Migration
             $table->decimal('net_value', 18, 3)->default(0)->comment('Net value (with PPN)');
             $table->decimal('original_net_value', 18, 2)->nullable();
 
-            // COGS Information (optional)
+            // COGS Information
             $table->decimal('harga_beli', 18, 3)->nullable()->comment('Purchase price');
             $table->decimal('cogs', 18, 3)->nullable()->comment('Cost of Goods Sold');
             $table->decimal('margin', 18, 3)->nullable()->comment('Margin');
 
-            // RCM Metadata - Akan diisi dari header
+            // RCM Metadata
             $table->string('rec_comcode', 50)->nullable()->comment('Company code');
             $table->string('rec_areacode', 50)->nullable()->comment('Area code');
 
@@ -66,9 +75,7 @@ return new class extends Migration
 
             // Indexes
             $table->index('invoice_ready_h_id');
-            $table->index('vendor_so_code');
             $table->index('vendor_so_detail_id');
-            $table->index('distributor_stock_keeping_unit');
             $table->index('invimp_no');
         });
     }

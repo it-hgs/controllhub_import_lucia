@@ -7,6 +7,52 @@ use App\Models\InvoiceStagingH;
 use Illuminate\Support\Facades\DB;
 use Exception;
 
+/**
+ * Service untuk sync InvoiceReadyH ke RCM SQL Server
+ * Extends InvoiceRcmSyncService dengan override khusus untuk flow ReadyH
+ *
+ * ========================================================================
+ * DOKUMENTASI SYNC READY → RCM
+ * ========================================================================
+ *
+ * SOURCE: InvoiceReadyH (tabel lokal: invoice_ready_h / invoice_ready_d)
+ *   - Data berasal dari Vendor Sales Order yang sudah di-convert ke invoice
+ *   - InvoiceReadyH extends InvoiceStagingH (polymorphic)
+ *
+ * TABEL YANG DITULIS KE RCM:
+ *   1. ✅ tgu_tr_invoice_h_import  → via parent::insertHeader()
+ *   2. ✅ tr_inv_draft_main        → via parent::insertDraftMain()
+ *   3. ✅ tgu_tr_invoice_d_import  → via this::insertDetails() (OVERRIDE)
+ *
+ * OVERRIDE DARI PARENT:
+ * ┌──────────────────────┬──────────────────────────────────────────────────┐
+ * │ Method               │ Alasan Override                                  │
+ * ├──────────────────────┼──────────────────────────────────────────────────┤
+ * │ sendToRcm()          │ Fallback invoice_number dari vendor_so_code,    │
+ * │                      │ generate invimp_code format area+date            │
+ * │ insertDetails()      │ Source of truth = invoice_ready_d (bukan compare)│
+ * └──────────────────────┴──────────────────────────────────────────────────┘
+ *
+ * FORMAT invimp_code: INV-{area_code}-{YYMMDD}-{00001}
+ *   Contoh: INV-TGU-260221-00001
+ *   Sequence diambil langsung dari SQL Server untuk menghindari duplikasi
+ *
+ * FLOW:
+ *   InvoiceReadyH → sendToRcm() / sendReadyToRcm()
+ *     → Generate invimp_code (by area+date)
+ *     → parent::sendToRcm()
+ *       → insertHeader()      [PARENT - ke tgu_tr_invoice_h_import]
+ *       → insertDraftMain()   [PARENT - ke tr_inv_draft_main]
+ *       → insertDetails()     [OVERRIDE - ke tgu_tr_invoice_d_import]
+ *     → markAsSent()
+ *
+ * ⚠️ CATATAN PRODUCTION:
+ *   - invimp_code di-generate saat send (bukan saat create ready)
+ *   - Jika invoice_number kosong/NONE, akan fallback ke vendor_so_code
+ *   - insertDetails() mengambil data dari invoice_ready_d, BUKAN dari
+ *     InvoiceCompareD seperti di parent class
+ *   - site_code langsung dari staging, tidak lookup dari compare header
+ */
 class InvoiceReadyRcmSyncService extends InvoiceRcmSyncService
 {
     /**

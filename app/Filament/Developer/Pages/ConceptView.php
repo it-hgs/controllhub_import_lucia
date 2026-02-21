@@ -2,7 +2,7 @@
 
 namespace App\Filament\Developer\Pages;
 
-use App\Models\DocDomeConcept;
+use App\Models\DomeDocConcept;
 use BackedEnum;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
@@ -17,11 +17,11 @@ class ConceptView extends Page
 
     protected static bool $shouldRegisterNavigation = false;
 
-    public ?DocDomeConcept $record = null;
+    public ?DomeDocConcept $record = null;
 
-    public function mount(int|DocDomeConcept $record): void
+    public function mount(int|DomeDocConcept $record): void
     {
-        $this->record = $record instanceof DocDomeConcept ? $record : DocDomeConcept::findOrFail($record);
+        $this->record = $record instanceof DomeDocConcept ? $record : DomeDocConcept::findOrFail($record);
     }
 
     public function getTitle(): string

@@ -4,7 +4,7 @@ namespace App\Filament\Resources\ArCustomers\Pages;
 
 use App\Filament\Resources\ArCustomers\ArCustomerResource;
 use Filament\Infolists\Components\Grid;
-use Filament\Infolists\Components\Section;
+use Filament\Schemas\Components\Section;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Infolist;

@@ -2,7 +2,7 @@
 
 namespace App\Filament\Developer\Pages;
 
-use App\Models\DocDomeWorkflow;
+use App\Models\DomeDocWorkflow;
 use BackedEnum;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
@@ -17,24 +17,24 @@ class WorkflowView extends Page
 
     protected static bool $shouldRegisterNavigation = false;
 
-    public ?DocDomeWorkflow $record = null;
+    public ?DomeDocWorkflow $record = null;
 
-    public function mount(int|DocDomeWorkflow $record): void
+    public function mount(int|DomeDocWorkflow $record): void
     {
-        $this->record = $record instanceof DocDomeWorkflow ? $record : DocDomeWorkflow::findOrFail($record);
+        $this->record = $record instanceof DomeDocWorkflow ? $record : DomeDocWorkflow::findOrFail($record);
     }
 
     public function getTitle(): string
     {
-        return $this->record?->name ?? 'Workflow Detail';
+        return $this->record?->title ?? 'Workflow Detail';
     }
 
     public function getBreadcrumbs(): array
     {
         return [
             url('/developer/dashboard') => 'Dashboard',
-            url('/developer/module/' . urlencode($this->record?->module ?? '')) => $this->record?->module ?? 'Module',
-            '#' => $this->record?->code ?? 'Workflow',
+            url('/developer/workflows-list') => 'Workflows',
+            '#' => $this->record?->title ?? 'Workflow',
         ];
     }
 }

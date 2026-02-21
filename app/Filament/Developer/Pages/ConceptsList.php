@@ -2,7 +2,7 @@
 
 namespace App\Filament\Developer\Pages;
 
-use App\Models\DocDomeConcept;
+use App\Models\DomeDocConcept;
 use BackedEnum;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
@@ -27,7 +27,7 @@ class ConceptsList extends Page
 
     public function mount(): void
     {
-        $this->concepts = DocDomeConcept::orderBy('category')->orderBy('title')->get();
+        $this->concepts = DomeDocConcept::orderBy('category')->orderBy('title')->get();
     }
 
     public function getCategoryIcon(string $category): string

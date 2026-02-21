@@ -205,6 +205,7 @@ class SoTracking extends Page
             
             $returns = DB::connection('sqlsrv_tgu')
                 ->table('tgu_tr_invinreturvh_d as ret')
+                ->leftJoin('tgu_tr_invinreturvh_h as reth', 'ret.req_inv_h_code', '=', 'reth.invinreturvh_code')
                 ->leftJoin('tgu_ms_product_Business as p', function($join) {
                     $join->on(DB::raw("REPLACE(REPLACE(ret.req_productcode, '-PCS', ''), '-CTN', '')"), '=', 'p.SKU_Business');
                 })
@@ -217,14 +218,26 @@ class SoTracking extends Page
                 ->select([
                     'ret.req_inv_h_code',
                     'ret.req_inv_d_code',
+                    'ret.req_productcode',
                     DB::raw("REPLACE(REPLACE(ret.req_productcode, '-PCS', ''), '-CTN', '') as sku"),
-                    DB::raw("MAX(p.SKU_description) as product_name"),
-                    DB::raw("MAX(ret.req_qty_retur_pcs) as req_qty_retur_pcs"),
-                    DB::raw("MAX(ret.req_qty_retur_ctn) as req_qty_retur_ctn"),
-                    DB::raw("MAX(ret.req_qtyreturtotal_cnvrtpcs) as qty_return_total"),
-                    DB::raw("MAX(ret.req_reason) as reason"),
+                    DB::raw("MIN(p.SKU_description) as product_name"),
+                    'ret.req_qty_retur_pcs',
+                    'ret.req_qty_retur_ctn',
+                    'ret.req_qtyreturtotal_cnvrtpcs as qty_return_total',
+                    'ret.req_reason as reason',
+                    DB::raw("MIN(reth.invinreturvh_date) as return_date"),
+                    DB::raw("MIN(reth.invinreturvh_desc) as return_desc"),
+                    DB::raw("MIN(reth.invinreturvh_status) as return_status"),
                 ])
-                ->groupBy('ret.req_inv_h_code', 'ret.req_inv_d_code', DB::raw("REPLACE(REPLACE(ret.req_productcode, '-PCS', ''), '-CTN', '')"))
+                ->groupBy([
+                    'ret.req_inv_h_code',
+                    'ret.req_inv_d_code',
+                    'ret.req_productcode',
+                    'ret.req_qty_retur_pcs',
+                    'ret.req_qty_retur_ctn',
+                    'ret.req_qtyreturtotal_cnvrtpcs',
+                    'ret.req_reason'
+                ])
                 ->limit(100) // Limit untuk performa
                 ->get();
         }

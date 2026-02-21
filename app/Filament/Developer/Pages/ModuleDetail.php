@@ -2,8 +2,8 @@
 
 namespace App\Filament\Developer\Pages;
 
-use App\Models\DocDomeTable;
-use App\Models\DocDomeWorkflow;
+use App\Models\DomeDocTable;
+use App\Models\DomeDocWorkflow;
 use BackedEnum;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
@@ -15,50 +15,52 @@ class ModuleDetail extends Page
 
     protected string $view = 'filament.developer.pages.module-detail';
 
-    protected static ?string $slug = 'module/{module}';
+    protected static ?string $slug = 'connection/{connection}';
 
     protected static bool $shouldRegisterNavigation = false;
 
-    public string $module = '';
+    public string $connection = '';
     public Collection $workflows;
     public Collection $tables;
 
-    public function mount(string $module): void
+    public function mount(string $connection): void
     {
-        $this->module = urldecode($module);
-        $this->workflows = DocDomeWorkflow::where('module', $this->module)->get();
-        $this->tables = DocDomeTable::where('module', $this->module)->get();
+        $this->connection = urldecode($connection);
+        $this->workflows = DomeDocWorkflow::all(); // Workflows don't have connection
+        $this->tables = DomeDocTable::where('connection', $this->connection)->get();
     }
 
     public function getTitle(): string
     {
-        return $this->module . ' Documentation';
+        return $this->getConnectionLabel() . ' Tables';
+    }
+
+    public function getConnectionLabel(): string
+    {
+        return match (strtolower($this->connection)) {
+            'mysql' => 'DOME Local (MySQL)',
+            'sqlsrv_tgu' => 'RCM SQL Server',
+            'mysql_hr' => 'HR Database',
+            default => $this->connection,
+        };
     }
 
     public function getModuleIcon(): string
     {
-        return match (strtolower($this->module)) {
-            'invoice' => 'heroicon-o-document-currency-dollar',
-            'sales order', 'so' => 'heroicon-o-shopping-cart',
-            'inventory' => 'heroicon-o-cube',
-            'user', 'auth' => 'heroicon-o-users',
-            'chat' => 'heroicon-o-chat-bubble-left-right',
-            'activity' => 'heroicon-o-clock',
-            'master data' => 'heroicon-o-circle-stack',
-            default => 'heroicon-o-folder',
+        return match (strtolower($this->connection)) {
+            'mysql' => 'heroicon-o-circle-stack',
+            'sqlsrv_tgu', 'sqlsrv' => 'heroicon-o-server-stack',
+            'mysql_hr' => 'heroicon-o-users',
+            default => 'heroicon-o-circle-stack',
         };
     }
 
     public function getModuleColor(): string
     {
-        return match (strtolower($this->module)) {
-            'invoice' => 'amber',
-            'sales order', 'so' => 'blue',
-            'inventory' => 'green',
-            'user', 'auth' => 'purple',
-            'chat' => 'pink',
-            'activity' => 'orange',
-            'master data' => 'cyan',
+        return match (strtolower($this->connection)) {
+            'mysql' => 'blue',
+            'sqlsrv_tgu', 'sqlsrv' => 'amber',
+            'mysql_hr' => 'green',
             default => 'gray',
         };
     }
@@ -67,7 +69,7 @@ class ModuleDetail extends Page
     {
         return [
             url('/developer/dashboard') => 'Dashboard',
-            '#' => $this->module,
+            '#' => $this->getConnectionLabel(),
         ];
     }
 }

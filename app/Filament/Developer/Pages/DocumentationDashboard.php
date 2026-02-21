@@ -2,10 +2,10 @@
 
 namespace App\Filament\Developer\Pages;
 
-use App\Models\DocDomeConcept;
-use App\Models\DocDomeErd;
-use App\Models\DocDomeTable;
-use App\Models\DocDomeWorkflow;
+use App\Models\DomeDocConcept;
+use App\Models\DomeDocErd;
+use App\Models\DomeDocTable;
+use App\Models\DomeDocWorkflow;
 use BackedEnum;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
@@ -24,90 +24,66 @@ class DocumentationDashboard extends Page
 
     protected static ?int $navigationSort = 1;
 
-    public Collection $modules;
+    public Collection $connections;
     public array $stats;
 
     public function mount(): void
     {
-        $this->modules = $this->getModules();
+        $this->connections = $this->getConnections();
         $this->stats = [
-            'total_tables' => DocDomeTable::count(),
-            'total_workflows' => DocDomeWorkflow::count(),
-            'total_concepts' => DocDomeConcept::count(),
-            'total_erds' => DocDomeErd::count(),
+            'total_tables' => DomeDocTable::count(),
+            'total_workflows' => DomeDocWorkflow::count(),
+            'total_concepts' => DomeDocConcept::count(),
+            'total_erds' => DomeDocErd::count(),
         ];
     }
 
-    protected function getModules(): Collection
+    protected function getConnections(): Collection
     {
-        // Get unique modules from doc_dome tables
-        $workflowModules = DocDomeWorkflow::select('module')
-            ->selectRaw('COUNT(*) as workflow_count')
-            ->groupBy('module')
-            ->get()
-            ->keyBy('module');
-
-        $tableModules = DocDomeTable::select('module')
+        // Group tables by database connection
+        return DomeDocTable::select('connection')
             ->selectRaw('COUNT(*) as table_count')
-            ->groupBy('module')
+            ->groupBy('connection')
             ->get()
-            ->keyBy('module');
-
-        // Merge and create module data
-        $allModules = $workflowModules->keys()->merge($tableModules->keys())->unique();
-
-        return $allModules->map(function ($module) use ($workflowModules, $tableModules) {
-            return [
-                'name' => $module,
-                'slug' => Str::slug($module),
-                'icon' => $this->getModuleIcon($module),
-                'color' => $this->getModuleColor($module),
-                'description' => $this->getModuleDescription($module),
-                'workflow_count' => $workflowModules->get($module)?->workflow_count ?? 0,
-                'table_count' => $tableModules->get($module)?->table_count ?? 0,
-            ];
-        })->sortBy('name')->values();
+            ->map(function ($item) {
+                return [
+                    'name' => $item->connection,
+                    'slug' => Str::slug($item->connection),
+                    'icon' => $this->getConnectionIcon($item->connection),
+                    'color' => $this->getConnectionColor($item->connection),
+                    'description' => $this->getConnectionDescription($item->connection),
+                    'table_count' => $item->table_count,
+                ];
+            });
     }
 
-    protected function getModuleIcon(string $module): string
+    protected function getConnectionIcon(string $connection): string
     {
-        return match (strtolower($module)) {
-            'invoice' => 'heroicon-o-document-currency-dollar',
-            'sales order', 'so' => 'heroicon-o-shopping-cart',
-            'inventory' => 'heroicon-o-cube',
-            'user', 'auth' => 'heroicon-o-users',
-            'chat' => 'heroicon-o-chat-bubble-left-right',
-            'activity' => 'heroicon-o-clock',
-            'master data' => 'heroicon-o-circle-stack',
-            default => 'heroicon-o-folder',
+        return match (strtolower($connection)) {
+            'mysql' => 'heroicon-o-circle-stack',
+            'sqlsrv_tgu', 'sqlsrv' => 'heroicon-o-server-stack',
+            'mysql_hr' => 'heroicon-o-users',
+            default => 'heroicon-o-circle-stack',
         };
     }
 
-    protected function getModuleColor(string $module): string
+    protected function getConnectionColor(string $connection): string
     {
-        return match (strtolower($module)) {
-            'invoice' => 'amber',
-            'sales order', 'so' => 'blue',
-            'inventory' => 'green',
-            'user', 'auth' => 'purple',
-            'chat' => 'pink',
-            'activity' => 'orange',
-            'master data' => 'cyan',
+        return match (strtolower($connection)) {
+            'mysql' => 'blue',
+            'sqlsrv_tgu', 'sqlsrv' => 'amber',
+            'mysql_hr' => 'green',
             default => 'gray',
         };
     }
 
-    protected function getModuleDescription(string $module): string
+    protected function getConnectionDescription(string $connection): string
     {
-        return match (strtolower($module)) {
-            'invoice' => 'Sales Invoice Import & Sync System - CSV import, validation, dan sinkronisasi ke SQL Server.',
-            'sales order', 'so' => 'Sales Order Management - Pengelolaan order penjualan.',
-            'inventory' => 'Stock & Inventory Management - Manajemen stok dan persediaan.',
-            'user', 'auth' => 'User Authentication & Management - Sistem autentikasi dan manajemen user.',
-            'chat' => 'Real-time Chat System - Sistem chat antar user.',
-            'activity' => 'Activity Logging & Audit Trail - Pencatatan aktivitas sistem.',
-            'master data' => 'Master Data - Data dasar: Kendaraan, Parts, Warehouse, Supplier.',
-            default => 'Dokumentasi modul ' . $module,
+        return match (strtolower($connection)) {
+            'mysql' => 'DOME Local Database - Staging tables untuk import dan validasi.',
+            'sqlsrv_tgu' => 'SQL Server RCM - Production database TGU untuk sync invoice dan SO.',
+            'mysql_hr' => 'MySQL HR - Database HR untuk data cabang dan karyawan.',
+            default => 'Database connection: ' . $connection,
         };
     }
 }

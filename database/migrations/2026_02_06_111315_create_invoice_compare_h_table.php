@@ -4,11 +4,15 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
+/**
+ * CONSOLIDATED MIGRATION: invoice_compare_h table
+ * 
+ * Merged from:
+ * - 2026_02_06_111315_create_invoice_compare_h_table.php (base)
+ * - 2026_02_06_130752_add_terms_and_sales_code_to_invoice_compare_h_table.php
+ */
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
         Schema::create('invoice_compare_h', function (Blueprint $table) {
@@ -17,6 +21,7 @@ return new class extends Migration
             $table->string('sales_order_number')->index();
             $table->string('retailer_code')->nullable();
             $table->string('retailer_name')->nullable();
+            $table->string('sales_representative_code')->nullable(); // Added from add_terms_and_sales_code
             $table->string('distributor_code')->nullable();
             $table->string('bill_to')->nullable();
             $table->string('payer')->nullable();
@@ -24,6 +29,7 @@ return new class extends Migration
             $table->date('invoice_date')->nullable();
             $table->date('delivery_date')->nullable();
             $table->string('sold_to')->nullable();
+            $table->string('terms')->nullable(); // Added from add_terms_and_sales_code
             $table->decimal('subtotal', 15, 2)->default(0);
             $table->decimal('tax', 15, 2)->default(0);
             $table->decimal('net_value', 15, 2)->default(0);
@@ -45,9 +51,6 @@ return new class extends Migration
         });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
         Schema::dropIfExists('invoice_compare_h');

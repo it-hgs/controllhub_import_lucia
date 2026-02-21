@@ -12,7 +12,69 @@ use Exception;
 
 /**
  * Service untuk sync invoice staging ke RCM SQL Server
- * Tabel target: tgu_tr_invoice_h_import & tgu_tr_invoice_d_import
+ *
+ * ========================================================================
+ * DOKUMENTASI SYNC KE RCM - QC PRODUCTION CHECKLIST
+ * ========================================================================
+ *
+ * FLOW INVOICE DI RCM (sqlsrv_tgu):
+ * ┌────────────────────────┐    
+ * │ tgu_tr_invoice_h_import│
+ * │ tgu_tr_invoice_d_import│
+ * │ tr_inv_draft_main      │    
+ * │ (Import dari DOME)     │    
+ * └────────────────────────┘    
+ *                                                       
+ *
+ * TABEL YANG DIISI OLEH DOME (WRITE):
+ * ┌──────────────────────────────┬──────────────────────────────────────────────────┐
+ * │ Tabel                        │ Keterangan                                       │
+ * ├──────────────────────────────┼──────────────────────────────────────────────────┤
+ * │ tgu_tr_invoice_h_import      │ ✅ Header invoice import (intake utama)           │
+ * │ tgu_tr_invoice_d_import      │ ✅ Detail per SKU (line items)                    │
+ * │ tr_inv_draft_main            │ ✅ Draft invoice (untuk proses picking/packing)   │
+ * └──────────────────────────────┴──────────────────────────────────────────────────┘
+ *
+ * TABEL YANG HANYA DIBACA (READ ONLY - diisi oleh proses internal RCM):
+ * ┌──────────────────────────────┬──────────────────────────────────────────────────┐
+ * │ Tabel                        │ Keterangan                                       │
+ * ├──────────────────────────────┼──────────────────────────────────────────────────┤
+ * │ Tr_Invoice_Main              │ Final invoice (setelah approval/picking di RCM)  │
+ * │ Tr_Invoice_main_product      │ Detail produk final invoice                      │
+ * │ tgu_tr_invoice_d             │ Outstanding/AR tracking                          │
+ * │ tgu_tr_invoice_h             │ Internal header (payment summary)                │
+ * │ tgu_tr_invsales_pay_d/h      │ Payment history (diisi kasir/collection)         │
+ * │ TGU_tr_invoice_out_h/d       │ Invoice out (driver delivery)                    │
+ * │ TGU_tr_invoice_h/d_driver    │ Driver handover                                  │
+ * └──────────────────────────────┴──────────────────────────────────────────────────┘
+ *
+
+ * SERVICE YANG MENGGUNAKAN CLASS INI:
+ * ┌──────────────────────────────────┬─────────────────────────────┬────────────────────┐
+ * │ Service                          │ Source                      │ Tabel Ditulis      │
+ * ├──────────────────────────────────┼─────────────────────────────┼────────────────────┤
+ * │ InvoiceRcmSyncService (ini)      │ InvoiceStagingH (Compare)   │ h_import + d_import│
+ * │                                  │                             │ + draft_main       │
+ * │ InvoiceReadyRcmSyncService       │ InvoiceReadyH (Vendor SO)   │ h_import + d_import│
+ * │  (extends ini)                   │                             │ + draft_main       │
+ * │ SoInvoiceRcmSyncService          │ SoInvoiceH (SO Approval)    │ h_import + d_import│
+ * │  (standalone)                    │                             │ ⚠️ TANPA draft!    │
+ * │ SalesInvoiceSyncService          │ SalesInvoiceHead (Staging)  │ h_import + d_import│
+ * │  (standalone)                    │                             │ + draft_main       │
+ * └──────────────────────────────────┴─────────────────────────────┴────────────────────┘
+ *
+ * ⚠️ GAP: SoInvoiceRcmSyncService TIDAK insert ke tr_inv_draft_main!
+ *   Ini mungkin menyebabkan invoice dari SO Approval tidak muncul di proses
+ *   picking/packing warehouse. Perlu dikonfirmasi apakah ini by design atau bug.
+ *
+ * URUTAN INSERT YANG BENAR:
+ *   1. tgu_tr_invoice_h_import  (header dulu)
+ *   2. tr_inv_draft_main        (draft untuk warehouse)
+ *   3. tgu_tr_invoice_d_import  (detail/line items terakhir)
+ *
+ * @see InvoiceReadyRcmSyncService - extends class ini untuk flow ReadyH
+ * @see SoInvoiceRcmSyncService   - standalone service untuk SO Invoice flow
+ * @see SalesInvoiceSyncService    - standalone service untuk CSV staging flow
  */
 class InvoiceRcmSyncService
 {
@@ -136,6 +198,7 @@ class InvoiceRcmSyncService
             'sales_order_date' => $staging->header_order_date,
             'invoice_date' => $staging->invoice_date ?? now(),
             'delivered_date' => $staging->delivered_date ?? $staging->header_request_delivery_date,
+            'proof_of_delivery_date' => '1900-01-01 00:00:00.000',
             
             // Financial
             'net_value' => $staging->net_value,
@@ -168,6 +231,7 @@ class InvoiceRcmSyncService
             
             // Timestamp
             'last_updated_at' => now(),
+            'status_invoice_jasa' => '01',
         ];
 
         DB::connection('sqlsrv_tgu')

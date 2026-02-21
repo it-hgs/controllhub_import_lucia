@@ -116,6 +116,7 @@
                                     <th class="border border-gray-300 dark:border-gray-600 px-3 py-2 text-right">Qty In</th>
                                     <th class="border border-gray-300 dark:border-gray-600 px-3 py-2 text-right">Qty Out</th>
                                     <th class="border border-gray-300 dark:border-gray-600 px-3 py-2 text-right">Stock Akhir</th>
+                                    <th class="border border-gray-300 dark:border-gray-600 px-3 py-2 text-left">Exp Date In</th>
                                     <th class="border border-gray-300 dark:border-gray-600 px-3 py-2 text-left">Referensi</th>
                                 </tr>
                             </thead>
@@ -141,6 +142,9 @@
                                         </td>
                                         <td class="border border-gray-300 dark:border-gray-600 px-3 py-2 text-right font-semibold text-gray-800 dark:text-gray-200">
                                             {{ number_format($mov->stock_after ?? 0) }}
+                                        </td>
+                                        <td class="border border-gray-300 dark:border-gray-600 px-3 py-2 text-xs text-gray-500 dark:text-gray-400">
+                                            {{ $mov->exp_date_in ? \Carbon\Carbon::parse($mov->exp_date_in)->format('d/m/Y') : '-' }}
                                         </td>
                                         <td class="border border-gray-300 dark:border-gray-600 px-3 py-2 text-xs text-gray-500 dark:text-gray-400 max-w-[200px] truncate" title="{{ $mov->ref_code }}">
                                             {{ $mov->ref_code }}

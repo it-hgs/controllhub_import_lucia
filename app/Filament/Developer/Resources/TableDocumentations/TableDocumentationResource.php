@@ -9,7 +9,7 @@ use App\Filament\Developer\Resources\TableDocumentations\Pages\ViewTableDocument
 use App\Filament\Developer\Resources\TableDocumentations\Schemas\TableDocumentationForm;
 use App\Filament\Developer\Resources\TableDocumentations\Schemas\TableDocumentationInfolist;
 use App\Filament\Developer\Resources\TableDocumentations\Tables\TableDocumentationsTable;
-use App\Models\DocDomeTable;
+use App\Models\DomeDocTable;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -18,7 +18,7 @@ use Filament\Tables\Table;
 
 class TableDocumentationResource extends Resource
 {
-    protected static ?string $model = DocDomeTable::class;
+    protected static ?string $model = DomeDocTable::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
 

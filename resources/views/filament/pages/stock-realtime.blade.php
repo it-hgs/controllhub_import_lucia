@@ -36,7 +36,7 @@
                 <div>
                     <label for="searchSku" class="fi-fo-field-wrp-label inline-flex items-center gap-x-3 mb-2">
                         <span class="text-sm font-medium leading-6 text-gray-950 dark:text-white">
-                            Cari SKU
+                            Cari berdasarkan SKU/Nama Produk
                         </span>
                     </label>
                     <div class="fi-input-wrp flex rounded-lg shadow-sm ring-1 ring-gray-950/10 dark:ring-white/20 focus-within:ring-2 focus-within:ring-primary-600 bg-white dark:bg-white/5 overflow-hidden">
@@ -47,7 +47,7 @@
                             id="searchSku"
                             type="text"
                             wire:model.live.debounce.500ms="searchSku"
-                            placeholder="Ketik SKU code..."
+                            placeholder="Ketik kode SKU atau nama produk..."
                             class="fi-input block w-full border-none bg-transparent py-1.5 text-base text-gray-950 focus:ring-0 dark:text-white sm:text-sm sm:leading-6"
                         >
                     </div>

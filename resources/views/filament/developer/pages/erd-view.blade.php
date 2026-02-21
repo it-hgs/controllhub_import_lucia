@@ -16,7 +16,7 @@
                 <span class="px-2 py-0.5 text-xs rounded bg-{{ $this->getScopeColor() }}-100 text-{{ $this->getScopeColor() }}-700 dark:bg-{{ $this->getScopeColor() }}-900/30 dark:text-{{ $this->getScopeColor() }}-400">
                     {{ ucfirst($record->scope ?? 'general') }}
                 </span>
-                <h1 class="text-2xl font-bold text-gray-900 dark:text-white mt-1">{{ $record->name ?? 'ERD' }}</h1>
+                <h1 class="text-2xl font-bold text-gray-900 dark:text-white mt-1">{{ $record->title ?? 'ERD' }}</h1>
                 <p class="mt-2 text-gray-600 dark:text-gray-400">{{ $record->description ?? '' }}</p>
             </div>
         </div>
@@ -75,12 +75,6 @@
                         <dt class="text-gray-500 dark:text-gray-400">Scope</dt>
                         <dd class="font-medium text-gray-900 dark:text-white">{{ ucfirst($record->scope ?? 'general') }}</dd>
                     </div>
-                    @if($record->module ?? false)
-                        <div>
-                            <dt class="text-gray-500 dark:text-gray-400">Module</dt>
-                            <dd class="font-medium text-gray-900 dark:text-white">{{ $record->module }}</dd>
-                        </div>
-                    @endif
                     <div>
                         <dt class="text-gray-500 dark:text-gray-400">Entities</dt>
                         <dd class="font-medium text-gray-900 dark:text-white">{{ count($record->entities ?? []) }}</dd>
@@ -88,6 +82,12 @@
                     <div>
                         <dt class="text-gray-500 dark:text-gray-400">Relationships</dt>
                         <dd class="font-medium text-gray-900 dark:text-white">{{ count($record->relationships ?? []) }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-gray-500 dark:text-gray-400">Last Updated</dt>
+                        <dd class="font-medium text-gray-900 dark:text-white">
+                            {{ $record->doc_updated_at ? $record->doc_updated_at->format('d M Y H:i') : ($record->updated_at ? $record->updated_at->format('d M Y H:i') : '-') }}
+                        </dd>
                     </div>
                 </dl>
             </div>
@@ -102,9 +102,12 @@
                     <div class="space-y-2 max-h-60 overflow-y-auto">
                         @foreach($record->entities as $entity)
                             <div class="p-2 bg-gray-50 dark:bg-gray-700/50 rounded">
-                                <code class="text-xs font-mono text-blue-600 dark:text-blue-400 font-bold">{{ $entity['name'] ?? $entity }}</code>
-                                @if(isset($entity['columns']))
-                                    <p class="text-xs text-gray-500 mt-1">{{ count($entity['columns']) }} columns</p>
+                                <code class="text-xs font-mono text-blue-600 dark:text-blue-400 font-bold">{{ $entity['table'] ?? ($entity['name'] ?? 'Unknown') }}</code>
+                                @if(isset($entity['alias']))
+                                    <span class="text-xs text-gray-500 ml-1">({{ $entity['alias'] }})</span>
+                                @endif
+                                @if(isset($entity['connection']))
+                                    <span class="text-[10px] px-1 py-0.5 rounded bg-gray-200 dark:bg-gray-600 text-gray-600 dark:text-gray-300 ml-1">{{ $entity['connection'] }}</span>
                                 @endif
                             </div>
                         @endforeach
@@ -122,11 +125,14 @@
                     <div class="space-y-2 max-h-60 overflow-y-auto">
                         @foreach($record->relationships as $rel)
                             <div class="p-2 bg-gray-50 dark:bg-gray-700/50 rounded text-xs">
-                                <span class="font-mono text-blue-600 dark:text-blue-400">{{ $rel['from'] ?? '' }}</span>
+                                <span class="font-mono text-blue-600 dark:text-blue-400">{{ $rel['from_table'] ?? $rel['from'] ?? '' }}</span>
                                 <span class="text-gray-500 mx-1">→</span>
-                                <span class="font-mono text-green-600 dark:text-green-400">{{ $rel['to'] ?? '' }}</span>
+                                <span class="font-mono text-green-600 dark:text-green-400">{{ $rel['to_table'] ?? $rel['to'] ?? '' }}</span>
                                 @if(isset($rel['type']))
                                     <span class="text-gray-400 ml-1">({{ $rel['type'] }})</span>
+                                @endif
+                                @if(isset($rel['description']))
+                                    <p class="text-gray-500 mt-1">{{ $rel['description'] }}</p>
                                 @endif
                             </div>
                         @endforeach

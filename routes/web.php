@@ -3,6 +3,72 @@
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
+// PJP Assignment Print Page - Using /print/ prefix to avoid Filament route conflict
+Route::get('/print/pjp-assignments', function (\Illuminate\Http\Request $request) {
+    $query = \App\Models\PjpAssignment::query();
+    
+    $filters = [];
+    $title = 'Semua';
+    $displayDate = now()->format('d F Y');
+    
+    // Apply filters from query string
+    if ($request->filled('pjp_code')) {
+        $pjpCode = $request->input('pjp_code');
+        $query->where('pjp_code', $pjpCode);
+        $pjpModel = \App\Models\PjpCode::where('code', $pjpCode)->first();
+        $filters['Kode PJP'] = $pjpCode;
+        $title = $pjpModel ? $pjpModel->description : $pjpCode;
+    }
+    
+    if ($request->filled('sr_code')) {
+        $srCode = $request->input('sr_code');
+        $query->where('sr_code', $srCode);
+        $filters['Sales'] = $srCode;
+    }
+    
+    if ($request->filled('date')) {
+        $date = $request->input('date');
+        $carbonDate = \Carbon\Carbon::parse($date);
+        $activeCodes = \App\Models\PjpCode::getActiveForDate($carbonDate)->pluck('code');
+        $query->whereIn('pjp_code', $activeCodes);
+        $displayDate = $carbonDate->format('d F Y');
+        $filters['Tanggal'] = $displayDate;
+        $title = "Jadwal " . $carbonDate->translatedFormat('l, d F Y');
+    }
+    
+    if ($request->filled('today') && $request->input('today') == '1') {
+        $activeCodes = \App\Models\PjpCode::getActiveForToday()->pluck('code');
+        $query->whereIn('pjp_code', $activeCodes);
+        $title = "Hari Ini - " . now()->translatedFormat('l, d F Y');
+        $filters['Filter'] = 'Aktif Hari Ini';
+    }
+    
+    if ($request->filled('has_change')) {
+        $hasChange = $request->input('has_change') === '1' || $request->input('has_change') === 'true';
+        $query->where('has_change', $hasChange);
+        $filters['Status'] = $hasChange ? 'Ada Perubahan' : 'Tidak Ada Perubahan';
+    }
+    
+    if ($request->filled('is_synced')) {
+        $isSynced = $request->input('is_synced') === '1' || $request->input('is_synced') === 'true';
+        $query->where('is_synced', $isSynced);
+        $filters['Sync'] = $isSynced ? 'Sudah Sync' : 'Belum Sync';
+    }
+    
+    $assignments = $query->orderBy('sr_code')->orderBy('retailer_code')->get();
+    $salesCount = $assignments->whereNotNull('sr_code')->pluck('sr_code')->unique()->count();
+    $changesCount = $assignments->where('has_change', true)->count();
+    
+    return view('filament.resources.pjp-assignments.print', [
+        'assignments' => $assignments,
+        'title' => $title,
+        'displayDate' => $displayDate,
+        'filters' => $filters,
+        'salesCount' => $salesCount,
+        'changesCount' => $changesCount,
+    ]);
+})->middleware(['web', 'auth'])->name('pjp-assignments.print');
+
 Route::get('/', function () {
     return redirect('/admin');
 });

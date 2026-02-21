@@ -785,8 +785,6 @@ class SalesOrderHSTable
                     ->label('Unit Bisnis')
                     ->options([
                         'Heinz' => 'Heinz',
-                        'Kraft' => 'Kraft',
-                        'ABC' => 'ABC',
                     ])
                     ->query(function ($query, $state) {
                         if ($state['value']) {

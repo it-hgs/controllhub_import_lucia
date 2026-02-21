@@ -1,8 +1,25 @@
 # 📚 DOME System - Dokumentasi Ringkasan
 
-**Last Updated:** 2026-02-12
+**Last Updated:** 2026-02-18
 
 > Dokumen ini merupakan ringkasan dari seluruh dokumentasi DOME System
+
+---
+
+## 🎯 QUICK START FOR AI/DEVELOPERS
+
+**New to this project?** Start here:
+
+📖 **[AI_READING_GUIDE.md](AI_READING_GUIDE.md)** - Panduan lengkap dokumen mana yang harus dibaca:
+- ✅ **Priority 1:** Documents to ALWAYS read (4 docs, ~15 min)
+- ✅ **Priority 2:** Module-specific docs (read when needed)
+- ✅ **Priority 3:** Optional/historical references
+
+**Essential Reading:**
+1. [DEVELOPMENT_RULES.md](DEVELOPMENT_RULES.md) ⚠️ - Development workflow (Planning → Code)
+2. [DATABASE_TABLES.md](DATABASE_TABLES.md) 📊 - Complete database reference (58+ tables)
+3. [ARCHITECTURE.md](ARCHITECTURE.md) 🏗️ - System architecture
+4. [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) 👨‍💻 - Technical implementation guide
 
 ---
 

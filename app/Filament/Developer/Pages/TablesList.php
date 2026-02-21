@@ -2,7 +2,7 @@
 
 namespace App\Filament\Developer\Pages;
 
-use App\Models\DocDomeTable;
+use App\Models\DomeDocTable;
 use BackedEnum;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
@@ -25,7 +25,7 @@ class TablesList extends Page
 
     public Collection $tables;
     public string $search = '';
-    public string $filterModule = '';
+    public string $filterConnection = '';
 
     public function mount(): void
     {
@@ -34,20 +34,20 @@ class TablesList extends Page
 
     public function loadTables(): void
     {
-        $query = DocDomeTable::query();
+        $query = DomeDocTable::query();
 
         if ($this->search) {
             $query->where(function ($q) {
                 $q->where('table_name', 'like', '%' . $this->search . '%')
-                  ->orWhere('description', 'like', '%' . $this->search . '%');
+                  ->orWhere('purpose', 'like', '%' . $this->search . '%');
             });
         }
 
-        if ($this->filterModule) {
-            $query->where('module', $this->filterModule);
+        if ($this->filterConnection) {
+            $query->where('connection', $this->filterConnection);
         }
 
-        $this->tables = $query->orderBy('module')->orderBy('table_name')->get();
+        $this->tables = $query->orderBy('connection')->orderBy('table_name')->get();
     }
 
     public function updatedSearch(): void
@@ -55,13 +55,13 @@ class TablesList extends Page
         $this->loadTables();
     }
 
-    public function updatedFilterModule(): void
+    public function updatedFilterConnection(): void
     {
         $this->loadTables();
     }
 
-    public function getModules(): Collection
+    public function getConnections(): Collection
     {
-        return DocDomeTable::select('module')->distinct()->orderBy('module')->pluck('module');
+        return DomeDocTable::select('connection')->distinct()->orderBy('connection')->pluck('connection');
     }
 }

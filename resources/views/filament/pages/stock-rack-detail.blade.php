@@ -142,6 +142,7 @@
                                     <tr>
                                         <th class="px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">Kode Rack</th>
                                         <th class="px-4 py-3 text-right font-semibold text-gray-700 dark:text-gray-300">Stock</th>
+                                        <th class="px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">Exp Date In</th>
                                         <th class="px-4 py-3 text-left font-semibold text-gray-700 dark:text-gray-300">Last Update</th>
                                     </tr>
                                 </thead>
@@ -153,6 +154,9 @@
                                             </td>
                                             <td class="px-4 py-3 text-right">
                                                 <span class="font-bold text-gray-900 dark:text-white">{{ number_format($rack->stock, 0, ',', '.') }}</span>
+                                            </td>
+                                            <td class="px-4 py-3 text-gray-500 dark:text-gray-400">
+                                                {{ $rack->exp_date_in ? \Carbon\Carbon::parse($rack->exp_date_in)->format('d/m/Y') : '-' }}
                                             </td>
                                             <td class="px-4 py-3 text-gray-500 dark:text-gray-400">
                                                 {{ $rack->last_updated ? \Carbon\Carbon::parse($rack->last_updated)->format('d/m/Y H:i') : '-' }}

@@ -22,7 +22,7 @@
 
                 {{-- Title --}}
                 <h3 class="font-medium text-gray-900 dark:text-white mb-2 group-hover:text-green-600 dark:group-hover:text-green-400 transition-colors">
-                    {{ $erd->name }}
+                    {{ $erd->title }}
                 </h3>
 
                 {{-- Description --}}

@@ -62,7 +62,8 @@
 ### Phase 4: MIGRATE
 
 - Buat migration files sesuai planning
-- Jalankan migration
+- **MINTA IZIN USER** sebelum jalankan migration
+- Jalankan migration HANYA setelah user approve
 - Verify schema sudah benar
 
 ### Phase 5: CODE
@@ -77,11 +78,12 @@
 ## ❌ DILARANG (AI & Developer)
 
 1. **JANGAN** langsung buat migration tanpa planning document
-2. **JANGAN** langsung buat model tanpa migration
-3. **JANGAN** skip documentation
-4. **JANGAN** campur kode antar modul yang terisolasi
-5. **JANGAN** hardcode, gunakan config
-6. **JANGAN** buat query tanpa index consideration
+2. **JANGAN** jalankan migration tanpa izin user (MINTA APPROVAL DULU!)
+3. **JANGAN** langsung buat model tanpa migration
+4. **JANGAN** skip documentation
+5. **JANGAN** campur kode antar modul yang terisolasi
+6. **JANGAN** hardcode, gunakan config
+7. **JANGAN** buat query tanpa index consideration
 
 ---
 
@@ -90,10 +92,13 @@
 ### Untuk Fitur/Modul Baru:
 
 - [ ] Planning document sudah dibuat
-- [ ] User sudah review dan approve
+- [ ] User sudah review dan approve planning
 - [ ] ERD/schema sudah final
 - [ ] Business rules sudah jelas
-- [ ] Migration sudah dibuat dan dijalankan
+- [ ] Migration file sudah dibuat (belum dijalankan)
+- [ ] User sudah approve untuk jalankan migration
+- [ ] Migration sudah dijalankan dengan sukses
+- [ ] Schema sudah terverifikasi sesuai planning
 - [ ] Baru mulai coding
 
 ### Untuk Perubahan Existing:
@@ -101,6 +106,8 @@
 - [ ] Cek impact ke modul lain
 - [ ] Update documentation jika perlu
 - [ ] Buat migration jika ada schema change
+- [ ] Minta izin user sebelum jalankan migration
+- [ ] Jalankan migration (setelah diapprove)
 - [ ] Test setelah perubahan
 
 ---

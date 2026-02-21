@@ -2,15 +2,28 @@
 
 ## Naming Convention
 
-All documentation tables follow the prefix: `doc_dome_*`
+All documentation tables follow the pattern: `dome_doc_*`
+
+**Namespace:** `dome_` = Application namespace (DOME application)  
+**Category:** `doc_` = Documentation category  
+**Entity:** `*` = Specific entity (tables, erds, workflows, etc.)
 
 | Table | Model | Purpose |
-|-------|-------|---------|
-| `doc_dome_tables` | `DocDomeTable` | Database table documentation |
-| `doc_dome_workflows` | `DocDomeWorkflow` | Workflow & process documentation |
-| `doc_dome_forms` | `DocDomeForm` | Form & UI documentation |
-| `doc_dome_concepts` | `DocDomeConcept` | Architecture & design concepts |
-| `doc_dome_erds` | `DocDomeErd` | Entity Relationship Diagrams |
+|-------|-------|---------||
+| `dome_doc_tables` | `DomeDocTable` | Database table documentation |
+| `dome_doc_workflows` | `DomeDocWorkflow` | Workflow & process documentation |
+| `dome_doc_forms` | `DomeDocForm` | Form & UI documentation |
+| `dome_doc_concepts` | `DomeDocConcept` | Architecture & design concepts |
+| `dome_doc_erds` | `DomeDocErd` | Entity Relationship Diagrams |
+
+### Future Categories
+
+| Pattern | Purpose |
+|---------|--------|
+| `dome_doc_*` | Documentation & metadata |
+| `dome_log_*` | Logging tables (future) |
+| `dome_sys_*` | System tables (future) |
+| `dome_cache_*` | Cache tables (future) |
 
 ---
 
@@ -25,7 +38,189 @@ This documentation system is designed to:
 
 ---
 
-## Table: `doc_dome_erds`
+## 🚀 Development Workflow (MANDATORY)
+
+### Feature Development Process
+
+**IMPORTANT:** Before writing any code (migration/UI), ALWAYS follow this sequence:
+
+```
+Planning → Documentation → Todo List → Implementation → Sync Docs
+```
+
+### Step 1: Planning & Analysis
+
+**Before coding, create planning documentation:**
+
+| Document Type | Location | Content |
+|---------------|----------|---------|
+| **Feature Planning** | `docs/[FEATURE_NAME]_PLANNING.md` | Goals, requirements, use cases |
+| **Architecture Analysis** | `docs/[FEATURE_NAME]_ARCHITECTURE.md` | Database design, flow diagram |
+| **UI/UX Design** | `docs/[FEATURE_NAME]_UI_DESIGN.md` | Wireframes, user journey |
+
+**Example Planning Document Structure:**
+
+```markdown
+# [Feature Name] Planning
+
+## Business Requirements
+- Who needs this?
+- Why do they need it?
+- What problem does it solve?
+
+## Technical Requirements
+- Database tables needed
+- External APIs/integrations
+- Performance requirements
+
+## User Stories
+- As a [role], I want to [action] so that [benefit]
+
+## Success Criteria
+- How do we know it's done?
+- What metrics to track?
+
+## Risks & Dependencies
+- What could go wrong?
+- What other features does this depend on?
+```
+
+### Step 2: Documentation First
+
+**Create documentation BEFORE coding:**
+
+1. **Database Documentation** - Add to `DomeDocTable`:
+   ```php
+   DomeDocTable::create([
+       'table_name' => 'new_feature_table',
+       'display_name' => 'Feature Table',
+       'purpose' => 'Stores feature data for X purpose',
+       'fields' => [...], // Document all fields upfront
+   ]);
+   ```
+
+2. **Workflow Documentation** - Add to `DomeDocWorkflow`:
+   ```php
+   DomeDocWorkflow::create([
+       'slug' => 'new-feature-workflow',
+       'title' => 'Feature Name Workflow',
+       'steps' => '...', // Document the process flow
+   ]);
+   ```
+
+3. **Concept Documentation** - Add to `DomeDocConcept`:
+   ```php
+   DomeDocConcept::create([
+       'slug' => 'feature-business-rule',
+       'title' => 'Business Rule for Feature',
+       'context' => '...',
+       'solution' => '...',
+   ]);
+   ```
+
+### Step 3: Create Todo List
+
+**Use GitHub Issues or documentation todo list:**
+
+```markdown
+## Feature Implementation Checklist
+
+### Phase 1: Database
+- [ ] Create migration for `new_feature_table`
+- [ ] Create migration for relationships
+- [ ] Create Model with relationships
+- [ ] Document fields in seeder
+- [ ] Run `dome:sync-docs`
+
+### Phase 2: Backend Logic
+- [ ] Create Service class
+- [ ] Create validation rules
+- [ ] Write unit tests
+- [ ] Create Filament Resource
+
+### Phase 3: UI/UX
+- [ ] Create list page
+- [ ] Create form page
+- [ ] Create detail page
+- [ ] Add filters & search
+- [ ] Add bulk actions
+
+### Phase 4: Testing & Documentation
+- [ ] Manual testing
+- [ ] Update USER_MANUAL.md
+- [ ] Run `dome:sync-docs`
+- [ ] Code review
+```
+
+### Step 4: Implementation
+
+**Now you can code, following this order:**
+
+1. **Database Layer**
+   ```bash
+   php artisan make:migration create_feature_table
+   php artisan migrate
+   php artisan make:model Feature
+   ```
+
+2. **Business Logic**
+   ```bash
+   php artisan make:service FeatureService
+   # Write service methods
+   # Write tests
+   ```
+
+3. **UI Layer**
+   ```bash
+   php artisan make:filament-resource Feature
+   # Customize forms/tables
+   ```
+
+4. **Documentation Sync**
+   ```bash
+   php artisan dome:sync-docs
+   ```
+
+### Step 5: Post-Implementation
+
+**After feature is done:**
+
+1. Update planning document with "as-built" notes
+2. Add to USER_MANUAL.md if user-facing
+3. Run `dome:sync-docs`
+4. Commit with descriptive message
+
+### ❌ DON'T DO THIS
+
+```
+❌ Open editor → Write migration → Write code → Stuck → Ask "what was I building?"
+❌ Build UI first without planning database
+❌ Code without documenting purpose
+❌ Skip documentation sync
+```
+
+### ✅ DO THIS
+
+```
+✅ Write planning doc → Document purpose → Create checklist → Code confidently
+✅ Design database on paper first
+✅ Document business rules upfront
+✅ Sync docs after changes
+```
+
+### Benefits of Planning First
+
+| Benefit | Explanation |
+|---------|-------------|
+| **Clarity** | Know exactly what to build |
+| **No rework** | Catch issues before coding |
+| **AI Context** | AI can help better with documented plans |
+| **Team Alignment** | Everyone knows the plan |
+| **Future Reference** | Remember why decisions were made |
+
+---
+
+## Table: `dome_doc_erds`
 
 Document Entity Relationship Diagrams.
 
@@ -79,11 +274,11 @@ Document Entity Relationship Diagrams.
 | `many_to_one` | `}o--\|\|` | N:1 relationship |
 | `many_to_many` | `}o--o{` | M:N relationship |
 
-### Helper Methods (DocDomeErd Model)
+### Helper Methods (DomeDocErd Model)
 
 ```php
 // Generate Mermaid from relationships
-$erd = DocDomeErd::where('slug', 'full-database-erd')->first();
+$erd = DomeDocErd::where('slug', 'full-database-erd')->first();
 echo $erd->generateMermaid();
 
 // Generate DBML
@@ -108,7 +303,7 @@ $erd->addEntity(
 
 ---
 
-## Table: `doc_dome_tables`
+## Table: `dome_doc_tables`
 
 Document database tables and their structure.
 
@@ -157,14 +352,14 @@ Each field in the `fields` array should have:
 | `calculated` | Value computed from other table(s) |
 | `foreign_key` | Database-level foreign key constraint |
 
-### Helper Methods (DocDomeTable Model)
+### Helper Methods (DomeDocTable Model)
 
 ```php
 // Auto-detect columns from actual database
-$fields = DocDomeTable::detectColumnsFromTable('sales_invoice_heads', 'mysql');
+$fields = DomeDocTable::detectColumnsFromTable('sales_invoice_heads', 'mysql');
 
 // Get specific field documentation
-$doc = DocDomeTable::where('table_name', 'sales_invoice_heads')->first();
+$doc = DomeDocTable::where('table_name', 'sales_invoice_heads')->first();
 $field = $doc->getField('invoice_number');
 
 // Update field documentation
@@ -182,7 +377,7 @@ $markdown = $doc->generateFieldsMarkdown();
 
 ---
 
-## Table: `doc_dome_workflows`
+## Table: `dome_doc_workflows`
 
 Document business processes and system workflows.
 
@@ -200,7 +395,7 @@ Document business processes and system workflows.
 
 ---
 
-## Table: `doc_dome_forms`
+## Table: `dome_doc_forms`
 
 Document forms and UI components.
 
@@ -218,7 +413,7 @@ Document forms and UI components.
 
 ---
 
-## Table: `doc_dome_concepts`
+## Table: `dome_doc_concepts`
 
 Document architecture decisions, patterns, and analysis.
 
@@ -241,12 +436,12 @@ Document architecture decisions, patterns, and analysis.
 
 ### When to Document
 
-1. **New Table Created** → Add entry to `doc_dome_tables`
-2. **New Workflow Implemented** → Add entry to `doc_dome_workflows`
-3. **New Form/Resource Created** → Add entry to `doc_dome_forms`
-4. **Architecture Decision Made** → Add entry to `doc_dome_concepts`
+1. **New Table Created** → Add entry to `dome_doc_tables`
+2. **New Workflow Implemented** → Add entry to `dome_doc_workflows`
+3. **New Form/Resource Created** → Add entry to `dome_doc_forms`
+4. **Architecture Decision Made** → Add entry to `dome_doc_concepts`
 5. **Bug Found & Fixed** → Document in relevant table's `notes`
-6. **Analysis Done by AI** → Save findings in `doc_dome_concepts`
+6. **Analysis Done by AI** → Save findings in `dome_doc_concepts`
 
 ### Content Format
 
@@ -286,11 +481,74 @@ Document architecture decisions, patterns, and analysis.
 
 When analyzing or documenting this application:
 
-1. **Check existing docs first** - Query `doc_dome_*` tables before analysis
+1. **Check existing docs first** - Query `dome_doc_*` tables before analysis
 2. **Update, don't duplicate** - If doc exists, update it instead of creating new
 3. **Be specific** - Include file paths, class names, line numbers
 4. **Add context** - Explain the "why" not just the "what"
 5. **Use categories** - Properly categorize concepts for easy retrieval
+
+---
+
+## 🔄 Documentation Sync (IMPORTANT)
+
+### Why Sync?
+
+Documentation is stored in database (`dome_doc_*` tables), but AI can only read files in workspace. The sync command exports documentation to markdown files.
+
+### When to Sync
+
+**MANDATORY:** Run sync in these situations:
+
+| Situation | Action |
+|-----------|--------|
+| After updating table documentation | `php artisan dome:sync-docs --type=tables` |
+| After updating ERD | `php artisan dome:sync-docs --type=erds` |
+| After updating workflows | `php artisan dome:sync-docs --type=workflows` |
+| After updating concepts | `php artisan dome:sync-docs --type=concepts` |
+| After running `dome:scan-tables` | `php artisan dome:sync-docs` |
+| After running seeder | `php artisan dome:sync-docs` |
+| Before committing documentation changes | `php artisan dome:sync-docs` |
+
+### Sync Commands
+
+```bash
+# Sync all documentation (recommended)
+php artisan dome:sync-docs
+
+# Sync specific type
+php artisan dome:sync-docs --type=tables
+php artisan dome:sync-docs --type=erds
+php artisan dome:sync-docs --type=workflows
+php artisan dome:sync-docs --type=concepts
+
+# Sync tables for specific connection
+php artisan dome:sync-docs --type=tables --connection=mysql
+php artisan dome:sync-docs --type=tables --connection=sqlsrv_tgu
+```
+
+### Generated Files
+
+| File | Content |
+|------|---------|
+| `docs/DOC_INDEX.md` | Main index for AI (start here) |
+| `docs/DATABASE_TABLES.md` | Overview all tables |
+| `docs/DATABASE_TABLES_mysql.md` | DOME tables with fields |
+| `docs/DATABASE_TABLES_sqlsrv_tgu.md` | SQL Server tables with fields |
+| `docs/ERD_DIAGRAMS.md` | All ERD diagrams |
+| `docs/WORKFLOWS.md` | All workflows |
+| `docs/BUSINESS_CONCEPTS.md` | All business concepts |
+
+### For AI Assistants
+
+When starting a session, read `docs/DOC_INDEX.md` for documentation overview:
+
+```
+# Key files to read:
+docs/DOC_INDEX.md              # Start here
+docs/DATABASE_TABLES.md        # Table overview
+docs/DATABASE_TABLES_mysql.md  # DOME table details
+docs/ERD_DIAGRAMS.md           # Relationships
+```
 
 ---
 

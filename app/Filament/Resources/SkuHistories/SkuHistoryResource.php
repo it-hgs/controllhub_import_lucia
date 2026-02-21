@@ -15,18 +15,20 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
+use UnitEnum;
 
 class SkuHistoryResource extends Resource
 {
     protected static ?string $model = SkuHistory::class;
 
-    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedClock;
 
     protected static ?string $navigationLabel = 'COGS Check History';
 
     protected static ?string $modelLabel = 'COGS Check History';
 
     protected static ?string $pluralModelLabel = 'COGS Check Histories';
+    protected static string|UnitEnum|null $navigationGroup = 'Vendor SO & Draft Ready';
 
     public static function form(Schema $schema): Schema
     {

@@ -2,17 +2,17 @@
 <x-filament-panels::page>
     {{-- Back Button & Header --}}
     <div class="mb-6">
-        <a href="{{ url('/developer/module/' . urlencode($record->module ?? '')) }}"
+        <a href="{{ url('/developer/workflows-list') }}"
            class="inline-flex items-center text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 mb-4">
             <x-heroicon-o-arrow-left class="w-4 h-4 mr-1" />
-            Back to {{ $record->module ?? 'Module' }}
+            Back to Workflows
         </a>
 
         <div class="flex items-start justify-between">
             <div>
-                <span class="text-xs font-mono text-gray-400 dark:text-gray-500">{{ $record->code ?? '' }}</span>
-                <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ $record->name ?? 'Workflow' }}</h1>
-                <p class="mt-2 text-gray-600 dark:text-gray-400">{{ $record->description ?? '' }}</p>
+                <span class="text-xs font-mono text-gray-400 dark:text-gray-500">{{ $record->slug ?? '' }}</span>
+                <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ $record->title ?? 'Workflow' }}</h1>
+                <p class="mt-2 text-gray-600 dark:text-gray-400">{{ $record->summary ?? '' }}</p>
             </div>
         </div>
     </div>
@@ -95,16 +95,24 @@
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">Info</h2>
                 <dl class="space-y-3 text-sm">
                     <div>
-                        <dt class="text-gray-500 dark:text-gray-400">Module</dt>
-                        <dd class="font-medium text-gray-900 dark:text-white">{{ $record->module ?? '-' }}</dd>
+                        <dt class="text-gray-500 dark:text-gray-400">Slug</dt>
+                        <dd class="font-medium text-gray-900 dark:text-white font-mono text-xs">{{ $record->slug ?? '-' }}</dd>
                     </div>
-                    <div>
-                        <dt class="text-gray-500 dark:text-gray-400">Code</dt>
-                        <dd class="font-medium text-gray-900 dark:text-white font-mono text-xs">{{ $record->code ?? '-' }}</dd>
-                    </div>
+                    @if($record->trigger ?? false)
+                        <div>
+                            <dt class="text-gray-500 dark:text-gray-400">Trigger</dt>
+                            <dd class="font-medium text-gray-900 dark:text-white">{{ $record->trigger }}</dd>
+                        </div>
+                    @endif
                     <div>
                         <dt class="text-gray-500 dark:text-gray-400">Total Steps</dt>
                         <dd class="font-medium text-gray-900 dark:text-white">{{ count($record->steps ?? []) }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-gray-500 dark:text-gray-400">Last Updated</dt>
+                        <dd class="font-medium text-gray-900 dark:text-white">
+                            {{ $record->doc_updated_at ? $record->doc_updated_at->format('d M Y H:i') : ($record->updated_at ? $record->updated_at->format('d M Y H:i') : '-') }}
+                        </dd>
                     </div>
                 </dl>
             </div>

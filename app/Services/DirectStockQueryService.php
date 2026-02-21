@@ -164,7 +164,7 @@ class DirectStockQueryService
                             rack.ms_product_business_order_code,
                             rack.Stock_akhir,
                             ROW_NUMBER() OVER (
-                                PARTITION BY rack.ms_product_business_code, rack.ms_product_code, rack.ms_rack_code
+                                PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_product_code, rack.ms_rack_code
                                 ORDER BY rack.rec_dateupdate DESC
                             ) AS RN
                         FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
@@ -173,16 +173,23 @@ class DirectStockQueryService
                           {$branchFilter}
                           {$unitBisnisFilter}
                     ) racksku
-                    LEFT JOIN tgu_ms_rack_internal orackinternal 
+                    INNER JOIN tgu_ms_rack_internal orackinternal 
                         ON racksku.ms_rack_code = orackinternal.rack_internal_code
-                    LEFT JOIN tgu_ms_product_Business oproduct 
+                        AND orackinternal.rack_active != 0
+                        " . ($branch ? "AND orackinternal.rack_branch = '{$branchEscaped}'" : "") . "
+                    INNER JOIN (
+                        SELECT 
+                            SKU_Business,
+                            SKU_default,
+                            SKU_description,
+                            ROW_NUMBER() OVER (PARTITION BY SKU_Business ORDER BY SKU_description) AS ProductRN
+                        FROM tgu_ms_product_Business WITH (NOLOCK)
+                    ) oproduct 
                         ON racksku.ms_product_business_code = oproduct.SKU_default
                         AND racksku.ms_product_business_order_code = oproduct.SKU_Business
+                        AND oproduct.ProductRN = 1
                     WHERE racksku.RN = 1
                       AND racksku.Stock_akhir != 0
-                      " . ($branch ? "AND orackinternal.rack_branch = '{$branchEscaped}'" : "") . "
-                      AND orackinternal.rack_active != 0
-                      AND oproduct.SKU_description IS NOT NULL
                 ) rack_stock
             ");
             
@@ -239,7 +246,7 @@ class DirectStockQueryService
                             rack.ms_product_business_order_code,
                             rack.Stock_akhir,
                             ROW_NUMBER() OVER (
-                                PARTITION BY rack.ms_product_business_code, rack.ms_product_code, rack.ms_rack_code
+                                PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_product_code, rack.ms_rack_code
                                 ORDER BY rack.rec_dateupdate DESC
                             ) AS RN
                         FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
@@ -248,16 +255,23 @@ class DirectStockQueryService
                           {$branchFilter}
                           {$unitBisnisFilter}
                     ) racksku
-                    LEFT JOIN tgu_ms_rack_internal orackinternal 
+                    INNER JOIN tgu_ms_rack_internal orackinternal 
                         ON racksku.ms_rack_code = orackinternal.rack_internal_code
-                    LEFT JOIN tgu_ms_product_Business oproduct 
+                        AND orackinternal.rack_active != 0
+                        {$branchJoinFilter}
+                    INNER JOIN (
+                        SELECT 
+                            SKU_Business,
+                            SKU_default,
+                            SKU_description,
+                            ROW_NUMBER() OVER (PARTITION BY SKU_Business ORDER BY SKU_description) AS ProductRN
+                        FROM tgu_ms_product_Business WITH (NOLOCK)
+                    ) oproduct 
                         ON racksku.ms_product_business_code = oproduct.SKU_default
                         AND racksku.ms_product_business_order_code = oproduct.SKU_Business
+                        AND oproduct.ProductRN = 1
                     WHERE racksku.RN = 1
                       AND racksku.Stock_akhir != 0
-                      {$branchJoinFilter}
-                      AND orackinternal.rack_active != 0
-                      AND oproduct.SKU_description IS NOT NULL
                 ) rack_stock
                 GROUP BY sku
             ");
@@ -301,7 +315,7 @@ class DirectStockQueryService
         
         if ($search) {
             $searchEscaped = str_replace("'", "''", $search);
-            $searchFilter = "AND rack.ms_product_business_order_code LIKE '%{$searchEscaped}%'";
+            $searchFilter = "AND (racksku.ms_product_business_order_code LIKE '%{$searchEscaped}%' OR oproduct.SKU_description LIKE '%{$searchEscaped}%')";
         }
         
         // Query matches RCM SP logic - TANPA Transit (hanya rack fisik)
@@ -335,7 +349,7 @@ class DirectStockQueryService
                             rack.Stock_akhir,
                             rack.rec_dateupdate,
                             ROW_NUMBER() OVER (
-                                PARTITION BY rack.ms_product_business_code, rack.ms_product_code, rack.ms_rack_code
+                                PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_product_code, rack.ms_rack_code
                                 ORDER BY rack.rec_dateupdate DESC
                             ) AS RN
                         FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
@@ -344,18 +358,25 @@ class DirectStockQueryService
                           AND LTRIM(RTRIM(rack.ms_product_business_order_code)) != ''
                           AND rack.ms_rack_code != 'Transit'
                           {$branchFilter}
-                          {$searchFilter}
                     ) racksku
-                    LEFT JOIN tgu_ms_rack_internal orackinternal 
+                    INNER JOIN tgu_ms_rack_internal orackinternal 
                         ON racksku.ms_rack_code = orackinternal.rack_internal_code
-                    LEFT JOIN tgu_ms_product_Business oproduct 
+                        AND orackinternal.rack_active != 0
+                        {$branchJoinFilter}
+                    INNER JOIN (
+                        SELECT 
+                            SKU_Business,
+                            SKU_default,
+                            SKU_description,
+                            ROW_NUMBER() OVER (PARTITION BY SKU_Business ORDER BY SKU_description) AS ProductRN
+                        FROM tgu_ms_product_Business WITH (NOLOCK)
+                    ) oproduct 
                         ON racksku.ms_product_business_code = oproduct.SKU_default
                         AND racksku.ms_product_business_order_code = oproduct.SKU_Business
+                        AND oproduct.ProductRN = 1
                     WHERE racksku.RN = 1
                       AND racksku.Stock_akhir != 0
-                      {$branchJoinFilter}
-                      AND orackinternal.rack_active != 0
-                      AND oproduct.SKU_description IS NOT NULL
+                      {$searchFilter}
                 ) rack_stock
                 GROUP BY product_code, area_code
                 ORDER BY area_code, product_code
@@ -381,7 +402,7 @@ class DirectStockQueryService
         
         if ($search) {
             $searchEscaped = str_replace("'", "''", $search);
-            $searchFilter = "AND rack.ms_product_business_order_code LIKE '%{$searchEscaped}%'";
+            $searchFilter = "AND (racksku.ms_product_business_order_code LIKE '%{$searchEscaped}%' OR oproduct.SKU_description LIKE '%{$searchEscaped}%')";
         }
         
         // Count query - TANPA Transit (hanya rack fisik)
@@ -401,7 +422,7 @@ class DirectStockQueryService
                                 rack.rec_areacode,
                                 rack.Stock_akhir,
                                 ROW_NUMBER() OVER (
-                                    PARTITION BY rack.ms_product_business_code, rack.ms_product_code, rack.ms_rack_code
+                                    PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_product_code, rack.ms_rack_code
                                     ORDER BY rack.rec_dateupdate DESC
                                 ) AS RN
                             FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
@@ -410,18 +431,25 @@ class DirectStockQueryService
                               AND LTRIM(RTRIM(rack.ms_product_business_order_code)) != ''
                               AND rack.ms_rack_code != 'Transit'
                               {$branchFilter}
-                              {$searchFilter}
                         ) racksku
-                        LEFT JOIN tgu_ms_rack_internal orackinternal 
+                        INNER JOIN tgu_ms_rack_internal orackinternal 
                             ON racksku.ms_rack_code = orackinternal.rack_internal_code
-                        LEFT JOIN tgu_ms_product_Business oproduct 
+                            AND orackinternal.rack_active != 0
+                            {$branchJoinFilter}
+                        INNER JOIN (
+                            SELECT 
+                                SKU_Business,
+                                SKU_default,
+                                SKU_description,
+                                ROW_NUMBER() OVER (PARTITION BY SKU_Business ORDER BY SKU_description) AS ProductRN
+                            FROM tgu_ms_product_Business WITH (NOLOCK)
+                        ) oproduct 
                             ON racksku.ms_product_business_code = oproduct.SKU_default
                             AND racksku.ms_product_business_order_code = oproduct.SKU_Business
+                            AND oproduct.ProductRN = 1
                         WHERE racksku.RN = 1
                           AND racksku.Stock_akhir != 0
-                          {$branchJoinFilter}
-                          AND orackinternal.rack_active != 0
-                          AND oproduct.SKU_description IS NOT NULL
+                          {$searchFilter}
                     ) rack_stock
                 ) final_count
             ");
@@ -568,6 +596,7 @@ class DirectStockQueryService
                     Qty_in as qty_in,
                     Qty_out as qty_out,
                     Stock_akhir as stock_after,
+                    exp_date_in,
                     main_type_transaksi as trans_type,
                     rec_trans_id as ref_code,
                     CASE 
@@ -1145,6 +1174,7 @@ class DirectStockQueryService
                     rack_code,
                     bisnis_code,
                     stock,
+                    exp_date_in,
                     last_updated,
                     (
                         SELECT TOP 1 p.SKU_description 
@@ -1156,23 +1186,23 @@ class DirectStockQueryService
                         rack.ms_rack_code as rack_code,
                         rack.unit_bisnis as bisnis_code,
                         rack.Stock_akhir as stock,
-                        rack.rec_datecreated as last_updated,
+                        rack.exp_date_in as exp_date_in,
+                        rack.rec_dateupdate as last_updated,
                         ROW_NUMBER() OVER (
-                            PARTITION BY rack.ms_rack_code
-                            ORDER BY rack.rec_datecreated DESC, rack.rec_dateupdate DESC
+                            PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_product_code, rack.ms_rack_code
+                            ORDER BY rack.rec_dateupdate DESC
                         ) AS RN
                     FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
                     INNER JOIN tgu_ms_rack_internal ri 
                         ON rack.ms_rack_code = ri.rack_internal_code
                         AND ri.rack_active != 0
                         AND ri.rack_branch = '{$areaEscaped}'
-                    WHERE rack.rec_status = '1'
-                      AND rack.ms_product_business_order_code = '{$skuEscaped}'
+                    WHERE rack.ms_product_business_order_code = '{$skuEscaped}'
                       AND rack.rec_areacode = '{$areaEscaped}'
-                      AND rack.ms_rack_code NOT LIKE '%Transit%'
+                      AND rack.ms_rack_code != 'Transit'
                 ) sub
                 WHERE sub.RN = 1
-                  AND sub.stock > 0
+                  AND sub.stock != 0
                 ORDER BY bisnis_code, rack_code
             "));
     }
@@ -1206,23 +1236,22 @@ class DirectStockQueryService
                         rack.ms_rack_code as rack_code,
                         rack.unit_bisnis as bisnis_code,
                         rack.Stock_akhir as stock,
-                        rack.rec_datecreated as last_updated,
+                        rack.rec_dateupdate as last_updated,
                         ROW_NUMBER() OVER (
-                            PARTITION BY rack.ms_rack_code
-                            ORDER BY rack.rec_datecreated DESC, rack.rec_dateupdate DESC
+                            PARTITION BY rack.ms_product_business_code, rack.ms_product_business_order_code, rack.ms_product_code, rack.ms_rack_code
+                            ORDER BY rack.rec_dateupdate DESC
                         ) AS RN
                     FROM TGU_tr_inv_main_mutasi_rack rack WITH (NOLOCK)
                     INNER JOIN tgu_ms_rack_internal ri 
                         ON rack.ms_rack_code = ri.rack_internal_code
                         AND ri.rack_active != 0
                         AND ri.rack_branch = '{$areaEscaped}'
-                    WHERE rack.rec_status = '1'
-                      AND rack.ms_product_business_order_code = '{$skuEscaped}'
+                    WHERE rack.ms_product_business_order_code = '{$skuEscaped}'
                       AND rack.rec_areacode = '{$areaEscaped}'
-                      AND rack.ms_rack_code NOT LIKE '%Transit%'
+                      AND rack.ms_rack_code != 'Transit'
                 ) sub
                 WHERE sub.RN = 1
-                  AND sub.stock > 0
+                  AND sub.stock != 0
                 GROUP BY bisnis_code
                 ORDER BY bisnis_code
             "));

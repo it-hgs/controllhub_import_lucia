@@ -47,43 +47,39 @@
         </div>
     </div>
 
-    {{-- Module Cards Grid --}}
-    <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">Modules</h2>
+    {{-- Connection Cards Grid --}}
+    <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">Database Connections</h2>
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-        @forelse($modules as $module)
-            <a href="{{ url('/developer/module/' . urlencode($module['name'])) }}"
+        @forelse($connections as $connection)
+            <a href="{{ url('/developer/connection/' . urlencode($connection['name'])) }}"
                class="block bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-lg hover:border-amber-500 dark:hover:border-amber-500 transition-all duration-200 group">
                 {{-- Icon --}}
-                <div class="w-12 h-12 rounded-xl bg-{{ $module['color'] }}-100 dark:bg-{{ $module['color'] }}-900/30 flex items-center justify-center mb-4 group-hover:scale-105 transition-transform">
-                    <x-dynamic-component :component="$module['icon']" class="w-6 h-6 text-{{ $module['color'] }}-600 dark:text-{{ $module['color'] }}-400" />
+                <div class="w-12 h-12 rounded-xl bg-{{ $connection['color'] }}-100 dark:bg-{{ $connection['color'] }}-900/30 flex items-center justify-center mb-4 group-hover:scale-105 transition-transform">
+                    <x-dynamic-component :component="$connection['icon']" class="w-6 h-6 text-{{ $connection['color'] }}-600 dark:text-{{ $connection['color'] }}-400" />
                 </div>
 
                 {{-- Title --}}
                 <h3 class="text-lg font-semibold text-gray-900 dark:text-white mb-2 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
-                    {{ $module['name'] }}
+                    {{ $connection['name'] }}
                 </h3>
 
                 {{-- Description --}}
                 <p class="text-sm text-gray-600 dark:text-gray-400 mb-4 line-clamp-2">
-                    {{ $module['description'] }}
+                    {{ $connection['description'] }}
                 </p>
 
                 {{-- Stats --}}
                 <div class="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
                     <span class="flex items-center gap-1">
-                        <x-heroicon-o-arrow-path class="w-4 h-4" />
-                        {{ $module['workflow_count'] }} Workflows
-                    </span>
-                    <span class="flex items-center gap-1">
                         <x-heroicon-o-table-cells class="w-4 h-4" />
-                        {{ $module['table_count'] }} Tables
+                        {{ $connection['table_count'] }} Tables
                     </span>
                 </div>
             </a>
         @empty
             <div class="col-span-3 text-center py-12">
                 <x-heroicon-o-document class="w-12 h-12 mx-auto text-gray-400 mb-4" />
-                <p class="text-gray-500 dark:text-gray-400">No documentation modules found.</p>
+                <p class="text-gray-500 dark:text-gray-400">No database connections documented yet.</p>
                 <p class="text-sm text-gray-400 dark:text-gray-500 mt-1">Run the seeder to populate documentation data.</p>
             </div>
         @endforelse

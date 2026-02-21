@@ -15,11 +15,11 @@
                        class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white text-sm focus:border-amber-500 focus:ring-amber-500">
             </div>
             <div class="w-full sm:w-48">
-                <select wire:model.live="filterModule"
+                <select wire:model.live="filterConnection"
                         class="w-full rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white text-sm focus:border-amber-500 focus:ring-amber-500">
-                    <option value="">All Modules</option>
-                    @foreach($this->getModules() as $module)
-                        <option value="{{ $module }}">{{ $module }}</option>
+                    <option value="">All Connections</option>
+                    @foreach($this->getConnections() as $connection)
+                        <option value="{{ $connection }}">{{ $connection }}</option>
                     @endforeach
                 </select>
             </div>
@@ -32,9 +32,9 @@
             <thead>
                 <tr class="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50">
                     <th class="text-left py-3 px-4 font-medium text-gray-500 dark:text-gray-400">Table Name</th>
-                    <th class="text-left py-3 px-4 font-medium text-gray-500 dark:text-gray-400">Module</th>
+                    <th class="text-left py-3 px-4 font-medium text-gray-500 dark:text-gray-400">Connection</th>
                     <th class="text-left py-3 px-4 font-medium text-gray-500 dark:text-gray-400">Fields</th>
-                    <th class="text-left py-3 px-4 font-medium text-gray-500 dark:text-gray-400">Description</th>
+                    <th class="text-left py-3 px-4 font-medium text-gray-500 dark:text-gray-400">Purpose</th>
                     <th class="py-3 px-4"></th>
                 </tr>
             </thead>
@@ -46,14 +46,14 @@
                         </td>
                         <td class="py-3 px-4">
                             <span class="px-2 py-0.5 text-xs rounded bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
-                                {{ $table->module }}
+                                {{ $table->connection }}
                             </span>
                         </td>
                         <td class="py-3 px-4 text-gray-600 dark:text-gray-400">
                             {{ count($table->fields ?? []) }}
                         </td>
                         <td class="py-3 px-4 text-gray-600 dark:text-gray-400 max-w-xs truncate">
-                            {{ $table->description }}
+                            {{ $table->purpose }}
                         </td>
                         <td class="py-3 px-4 text-right">
                             <a href="{{ url('/developer/table-detail/' . $table->id) }}"

@@ -1,0 +1,277 @@
+# 📊 DOME Documentation: Visual Hierarchy
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                                                                              │
+│                         DOME DOCUMENTATION MAP                               │
+│                                                                              │
+│              "Panduan Dokumen yang AI PASTI, HARUS, dan MUNGKIN Baca"       │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+
+════════════════════════════════════════════════════════════════════════════════
+  🚨 PRIORITY 1: PASTI BACA (Always Read First - 15 min)
+════════════════════════════════════════════════════════════════════════════════
+
+    ┌────────────────────────────────────────────────────────────────┐
+    │  1. DEVELOPMENT_RULES.md         ⚠️ CRITICAL                   │
+    │     • Planning → Document → Review → Migrate → Code            │
+    │     • Checklist wajib sebelum coding                           │
+    │     • DO's and DON'Ts                                          │
+    │     Time: 5 min | Lines: 165                                   │
+    └────────────────────────────────────────────────────────────────┘
+                             ↓
+    ┌────────────────────────────────────────────────────────────────┐
+    │  2. DATABASE_TABLES.md           📊 SINGLE SOURCE OF TRUTH     │
+    │     • 58+ tables documented                                    │
+    │     • ERD relationships (mermaid diagrams)                     │
+    │     • Table categories & column reference                      │
+    │     Time: 10 min | Lines: 1,360                                │
+    └────────────────────────────────────────────────────────────────┘
+                             ↓
+    ┌────────────────────────────────────────────────────────────────┐
+    │  3. ARCHITECTURE.md              🏗️ STRUCTURE                  │
+    │     • Modular architecture (Invoice, Vendor SO, etc)           │
+    │     • Service layer pattern                                    │
+    │     • Database connections (MySQL + SQL Server)                │
+    │     Time: 5 min | Lines: ~300                                  │
+    └────────────────────────────────────────────────────────────────┘
+                             ↓
+    ┌────────────────────────────────────────────────────────────────┐
+    │  4. DEVELOPER_GUIDE.md           👨‍💻 TECHNICAL                  │
+    │     • Laravel 12 + Filament 4 + SQL Server                     │
+    │     • Resource/Page/Widget creation                            │
+    │     • N+1 optimization, SQL patterns                           │
+    │     Time: 15 min | Lines: 889                                  │
+    └────────────────────────────────────────────────────────────────┘
+
+
+════════════════════════════════════════════════════════════════════════════════
+  ✅ PRIORITY 2: HARUS BACA - Module Specific (Read When Working On Module)
+════════════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  A. VENDOR INVOICE SYSTEM (6 docs)                                          │
+├─────────────────────────────────────────────────────────────────────────────┤
+│  When: Vendor SO, CSV import, Invoice staging, Reconciliation              │
+│                                                                             │
+│  • VENDOR_CSV_IMPORT_DOCUMENTATION.md        │ CSV import & validation     │
+│  • VENDOR_TO_RCM_FLOW.md                     │ Complete workflow           │
+│  • VENDOR_SO_VALIDATION_SYSTEM.md            │ Validation logic            │
+│  • INVOICE_STAGING_SYSTEM.md                 │ Staging & approval          │
+│  • COMPARE_CSV_IMPORT_DOCUMENTATION.md       │ Reconciliation              │
+│  • INVOICE_MANAGEMENT_DOCUMENTATION.md       │ Complete management         │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  B. SALES ORDER SYSTEM (5 docs)                                             │
+├─────────────────────────────────────────────────────────────────────────────┤
+│  When: SO approval, SO sync DOME→RCM, SO tracking                          │
+│                                                                             │
+│  • SO_APPROVAL_WORKFLOW_FINAL.md             │ Approval flow (single)      │
+│  • so_sync_documentation.md                  │ SO sync main doc            │
+│  • so_sync_flow.md                           │ Detailed sync flow          │
+│  • so_sync_logic.md                          │ Logic & error handling      │
+│  • SO_TRACKING_FEATURE.md                    │ SO tracking thru distrib    │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  C. INVOICE & GANTUNGAN (5 docs)                                            │
+├─────────────────────────────────────────────────────────────────────────────┤
+│  When: Invoice generation, Dual-path invoice, Gantungan handling           │
+│                                                                             │
+│  • GANTUNGAN_INVOICE_FEATURE.md              │ Gantungan concept           │
+│  • DUAL_PATH_INVOICE_SYSTEM.md               │ Dual-path processing        │
+│  • INVOICE_GENERATION_ANALYSIS.md            │ Generation process          │
+│  • INVOICE_FIELD_MAPPING_ANALYSIS.md         │ Field mapping               │
+│  • INVOICE_DATA_MAPPING_EXAMPLE.md           │ Concrete examples           │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  D. FINANCE & AR (2 docs)                                                   │
+├─────────────────────────────────────────────────────────────────────────────┤
+│  When: AR Dashboard, Payment history, Outstanding calculation              │
+│                                                                             │
+│  • FINANCE_UI_DOCUMENTATION.md               │ AR UI & widgets             │
+│  • PAYMENT_METHOD_FEATURE.md                 │ Payment handling            │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  E. STOCK & WAREHOUSE (3 docs)                                              │
+├─────────────────────────────────────────────────────────────────────────────┤
+│  When: Stock calculation, Warehouse workflow, BKB/Picking/Dispatch         │
+│                                                                             │
+│  • STOCK_CALCULATION_ANALYSIS.md             │ Stock from 5.7M records     │
+│  • WAREHOUSE_WORKFLOW_ANALYSIS.md            │ Warehouse flow              │
+│  • WAREHOUSE_MODULE_PLANNING.md              │ Module architecture         │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  F. SKU MANAGEMENT (3 docs)                                                 │
+├─────────────────────────────────────────────────────────────────────────────┤
+│  When: SKU tracking, SKU replacement, Duplicate detection                  │
+│                                                                             │
+│  • SKU_HISTORY_DOCUMENTATION.md              │ SKU tracking flow           │
+│  • SKU_REPLACEMENT_FEATURE.md                │ Replacement/deprecation     │
+│  • SKU_DUPLICATE_DETECTION.md                │ Duplicate detection         │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+Total: 24 module-specific documents
+
+
+════════════════════════════════════════════════════════════════════════════════
+  📂 PRIORITY 3: MUNGKIN BACA - Optional/Historical (Read If Needed)
+════════════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  Analysis Documents (Historical Context for Deep Understanding)             │
+├─────────────────────────────────────────────────────────────────────────────┤
+│  • INVOICE_TABLES_ANALYSIS.md                                               │
+│  • INVOICE_SYNC_SERVICE_PLAN.md                                             │
+│  • INVOICE_VALIDATION_TESTING.md                                            │
+│  • SO_APPROVAL_FLOW_ANALYSIS.md                                             │
+│  • SO_APPROVAL_VALIDATION_DATA_SOURCES.md                                   │
+│  • DISPATCH_RECONCILIATION_PLANNING.md                                      │
+│  • VISUAL_FIELD_COMPARISON.md                                               │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  Feature Updates & Reports (Bug Fixes, Progress Tracking)                  │
+├─────────────────────────────────────────────────────────────────────────────┤
+│  • GANTUNGAN_INVOICE_UPDATE.md                                              │
+│  • INVOICE_READY_UNIT_FIX.md                                                │
+│  • ar-gantungan-feature.md                                                  │
+│  • ordertake_invoice_flow_report.md                                         │
+│  • WEEKLY_REPORT_2026-02-01_to_2026-02-07.md                                │
+│  • WEEKLY_REPORT_2026-02-08_to_2026-02-12.md                                │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  Architecture References (Design Principles)                                │
+├─────────────────────────────────────────────────────────────────────────────┤
+│  • MODULAR_ARCHITECTURE.md                                                  │
+│  • SO_INVOICE_APPROVAL_ARCHITECTURE.md                                      │
+│  • SIMPLIFIED_INVOICE_FLOW.md                                               │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+Total: 20+ optional documents
+
+
+════════════════════════════════════════════════════════════════════════════════
+  🎯 WORKFLOW CONTOH: AI Mulai Task Baru
+════════════════════════════════════════════════════════════════════════════════
+
+    User request: "Tambahkan validasi stock pada vendor SO sebelum approve"
+
+    ┌─────────────────────────────────────────────────────────────────┐
+    │ Step 1: Baca Priority 1 (15 min orientation)                    │
+    │   ✓ DEVELOPMENT_RULES.md → Workflow wajib                       │
+    │   ✓ DATABASE_TABLES.md → Cari vendor_sales_order_h/d            │
+    │   ✓ ARCHITECTURE.md → Vendor Invoice module structure           │
+    │   ✓ DEVELOPER_GUIDE.md → Service layer pattern                  │
+    └─────────────────────────────────────────────────────────────────┘
+                             ↓
+    ┌─────────────────────────────────────────────────────────────────┐
+    │ Step 2: Baca Priority 2 - Vendor Invoice Module (10 min)        │
+    │   ✓ VENDOR_SO_VALIDATION_SYSTEM.md → Current validation         │
+    │   ✓ STOCK_CALCULATION_ANALYSIS.md → Stock query patterns        │
+    └─────────────────────────────────────────────────────────────────┘
+                             ↓
+    ┌─────────────────────────────────────────────────────────────────┐
+    │ Step 3: Semantic search existing code (2 min)                   │
+    │   • Search: "vendor SO validation service"                      │
+    │   • Search: "stock availability check"                          │
+    └─────────────────────────────────────────────────────────────────┘
+                             ↓
+    ┌─────────────────────────────────────────────────────────────────┐
+    │ Step 4: Follow workflow dari DEVELOPMENT_RULES.md               │
+    │   1. Planning → Create planning doc                             │
+    │   2. Document → Update vendor validation docs                   │
+    │   3. Review → User approval                                     │
+    │   4. Migrate → Add stock validation columns (if needed)         │
+    │   5. Code → Implement validation logic                          │
+    └─────────────────────────────────────────────────────────────────┘
+
+    Total time: ~27 minutes untuk orientation + planning
+
+
+════════════════════════════════════════════════════════════════════════════════
+  📊 STATISTIK DOKUMENTASI
+════════════════════════════════════════════════════════════════════════════════
+
+    Total Documents:        50+ files
+    Total Lines:           ~15,000+ lines
+    Tables Documented:      58+ tables
+    
+    Priority 1 (Must):      4 docs    (~2,714 lines)   Time: 15 min
+    Priority 2 (Should):    24 docs   (~8,000 lines)   Time: As needed
+    Priority 3 (Optional):  20+ docs  (~4,000 lines)   Time: If needed
+
+
+════════════════════════════════════════════════════════════════════════════════
+  🔑 RULES OF THUMB
+════════════════════════════════════════════════════════════════════════════════
+
+    ✅ DO:
+    • ALWAYS start with Priority 1 docs
+    • Read DATABASE_TABLES.md before any database work
+    • Follow DEVELOPMENT_RULES.md workflow for new features
+    • Read module-specific docs before coding in that module
+    • Use semantic_search to find existing patterns
+
+    ❌ DON'T:
+    • Skip DEVELOPMENT_RULES.md - IT'S MANDATORY!
+    • Assume database structure - CHECK DATABASE_TABLES.md
+    • Code without reading relevant module docs
+    • Create migration without planning document
+    • Run migration without user approval - ASK PERMISSION FIRST!
+    • Hardcode values without checking patterns in DEVELOPER_GUIDE.md
+
+
+════════════════════════════════════════════════════════════════════════════════
+  📚 QUICK REFERENCE
+════════════════════════════════════════════════════════════════════════════════
+
+    Cari info tentang...               Baca dokumen...
+    
+    • Development workflow         →   DEVELOPMENT_RULES.md
+    • Database tables & ERD        →   DATABASE_TABLES.md (1,360 lines!)
+    • System architecture          →   ARCHITECTURE.md
+    • Laravel/Filament patterns    →   DEVELOPER_GUIDE.md
+    • Vendor invoice flow          →   VENDOR_TO_RCM_FLOW.md
+    • SO approval                  →   SO_APPROVAL_WORKFLOW_FINAL.md
+    • Finance/AR                   →   FINANCE_UI_DOCUMENTATION.md
+    • Stock queries (5.7M)         →   STOCK_CALCULATION_ANALYSIS.md
+    • SKU tracking                 →   SKU_HISTORY_DOCUMENTATION.md
+
+
+════════════════════════════════════════════════════════════════════════════════
+  📖 CARA MENGATUR DOKUMEN
+════════════════════════════════════════════════════════════════════════════════
+
+    1. Bookmark Priority 1 docs (4 files) - Baca setiap mulai task baru
+    
+    2. Kategorisasi Priority 2 by module:
+       /docs/vendor-invoice/    → 6 files
+       /docs/sales-order/       → 5 files
+       /docs/invoice-gantungan/ → 5 files
+       /docs/finance-ar/        → 2 files
+       /docs/stock-warehouse/   → 3 files
+       /docs/sku-management/    → 3 files
+    
+    3. Archive Priority 3 docs (optional reference)
+       /docs/analysis/          → Historical analysis
+       /docs/reports/           → Weekly reports & updates
+       /docs/architecture/      → Design references
+
+
+════════════════════════════════════════════════════════════════════════════════
+
+    For complete guide, see: AI_READING_GUIDE.md
+    For full index, see: README.md
+    
+    Last Updated: 2026-02-18
+    
+════════════════════════════════════════════════════════════════════════════════
+```
