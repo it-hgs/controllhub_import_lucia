@@ -12,6 +12,7 @@ use UnitEnum;
 
 class Documentation extends Page
 {
+    protected static bool $shouldRegisterNavigation = false;
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBookOpen;
     protected Width|string|null $maxContentWidth = Width::Full;
     protected static ?string $navigationLabel = 'Documentation';
