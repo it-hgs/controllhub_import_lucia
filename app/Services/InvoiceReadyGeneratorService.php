@@ -40,14 +40,7 @@ class InvoiceReadyGeneratorService
         if ($vendorSO->details()->count() === 0) {
             $errors[] = "SO tidak memiliki detail items (SKU kosong)";
         }
-
-        // 4. Validasi Gantungan (AR) - cek real-time
-        $gantunganAmount = $this->checkGantunganRealtime($vendorSO->retailer_code);
-        if ($gantunganAmount > 0) {
-            $amount = number_format($gantunganAmount, 0, ',', '.');
-            $errors[] = "Toko memiliki gantungan (AR) sebesar Rp {$amount}";
-        }
-
+        
         // 5. Validasi Area
         if (empty($vendorSO->rec_areacode)) {
             $errors[] = "Area belum dipilih";
