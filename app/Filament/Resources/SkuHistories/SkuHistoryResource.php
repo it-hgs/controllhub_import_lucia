@@ -9,7 +9,7 @@ use App\Filament\Resources\SkuHistories\Pages\ViewSkuHistory;
 use App\Filament\Resources\SkuHistories\Schemas\SkuHistoryForm;
 use App\Filament\Resources\SkuHistories\Schemas\SkuHistoryInfolist;
 use App\Filament\Resources\SkuHistories\Tables\SkuHistoriesTable;
-use App\Models\Sqlserver\SkuHistory;
+use App\Models\SqlServer\SkuHistory;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
