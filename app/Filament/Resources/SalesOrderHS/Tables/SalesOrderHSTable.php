@@ -1338,9 +1338,19 @@ class SalesOrderHSTable
                             })
                             // Blocking: Net value >= 55.000
                             ->where('net_value', '>=', 55000)
-                            // Blocking: Tidak ada gantungan
-                            ->when(!empty($gantunganRetailers), fn ($q) => $q->whereNotIn('retailer_code', $gantunganRetailers))
                             ->get();
+
+                            $ordersWithGantungan = $orders->filter(fn ($o) => 
+                               in_array($o->retailer_code, $gantunganRetailers)
+                            );
+
+                            if ($ordersWithGantungan->isNotEmpty()) {
+                                Notification::make()
+                                    ->title("🔴 Ada {$ordersWithGantungan->count()} SO dengan Gantungan AR")
+                                    ->warning()
+                                    ->send();
+                            }
+
 
                         if ($orders->isEmpty()) {
                             Notification::make()
@@ -1818,8 +1828,6 @@ class SalesOrderHSTable
                                 })
                                 // Blocking: Net value >= 55.000
                                 ->where('net_value', '>=', 55000)
-                                // Blocking: Tidak ada gantungan
-                                ->when(!empty($gantunganRetailers), fn ($q) => $q->whereNotIn('retailer_code', $gantunganRetailers))
                                 ->get();
 
                             if ($orders->isEmpty()) {
