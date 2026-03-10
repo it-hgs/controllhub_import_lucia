@@ -267,10 +267,26 @@ class VendorSoValidationService
 
         // Get all detail items
         $details = $so->details()->get();
+
         if ($details->isEmpty()) {
             $updates['is_sku_valid'] = null;
             return ['updates' => $updates, 'errors' => []];
         }
+        
+        $totalQtyOrdered = $details->sum(fn($d) => (float) ($d->unit_quantity ?? 0));
+        // Klo 0 ga kena validasi cihuy
+        if ($totalQtyOrdered == 0) {
+            $updates['is_sku_valid'] = null;
+            $updates['is_stock_sufficient'] = null;
+            $updates['total_qty_ordered'] = 0;
+        
+            return [
+                'updates' => $updates,
+                'errors' => []
+            ];
+        }
+
+       
 
         try {
             // Get unique SKUs
@@ -398,7 +414,7 @@ class VendorSoValidationService
             $updates['is_stock_sufficient'] = $insufficientCount === 0 && $totalStock >= $totalQtyOrdered;
             $updates['is_stock_valid'] = $updates['is_stock_sufficient'];
 
-            if ($invalidCount > 0) {
+            if ($invalidCount > 0 && $totalQtyOrdered == 0) {
                 $errors[] = "SKU tidak ditemukan di master produk: " . implode(', ', array_slice($invalidSkus, 0, 5));
             }
             if ($insufficientCount > 0) {
@@ -449,6 +465,19 @@ class VendorSoValidationService
                     ]
                 ];
             }
+
+            $totalQtyOrdered = $details->sum(fn($d) => (float) ($d->unit_quantity ?? 0));
+
+            if ($totalQtyOrdered == 0) {
+                return [
+                    'updates' => [
+                        'has_duplicate_sku_by_name' => false,
+                        'duplicate_sku_count' => 0,
+                        'duplicate_sku_details' => null,
+                    ]
+                ];
+            }
+            
             
             // Build map: SKU => Product Name dari master ProductBusiness
             $skuToProductMap = [];
@@ -555,7 +584,7 @@ class VendorSoValidationService
             
             // Get all details for this SO
             $details = VendorSalesOrderD::where('vendor_sales_order_h_id', $so->id)->get();
-            
+
             if ($details->isEmpty()) {
                 return [
                     'updates' => [
@@ -565,6 +594,20 @@ class VendorSoValidationService
                     ]
                 ];
             }
+
+            $totalQtyOrdered = $details->sum(fn($d) => (float) ($d->unit_quantity ?? 0));
+
+            if ($totalQtyOrdered == 0) {
+                return [
+                    'updates' => [
+                        'has_deprecated_sku' => false,
+                        'deprecated_sku_count' => 0,
+                        'deprecated_sku_details' => null,
+                    ]
+                ];
+            }
+            
+         
             
             // Get all deprecated SKUs for this business from master
             $deprecatedSkuMap = \App\Models\SkuReplacement::active()
