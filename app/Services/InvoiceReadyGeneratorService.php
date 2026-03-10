@@ -206,11 +206,12 @@ class InvoiceReadyGeneratorService
         $lineNumber = 1;
 
         foreach ($vendorSO->details as $detail) {
-            $breakdown = $detail->calculateDiscountBreakdown();
-
             if ($detail->unit_quantity <= 0) {
                 continue;
             }
+            $breakdown = $detail->calculateDiscountBreakdown();
+
+          
             InvoiceReadyD::create([
                 'invoice_ready_h_id' => $ready->id,
                 'vendor_so_code' => $vendorSO->sales_order_number,
