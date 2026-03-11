@@ -870,7 +870,12 @@ class SalesOrderHSTable
                                     ->label('Header CSV File')
                                     ->disk('local')
                                     ->directory('temp-imports')
-                                    ->acceptedFileTypes(['text/csv', 'application/csv', 'text/plain'])
+                                    ->acceptedFileTypes([
+                                        'text/csv',
+                                        'application/csv',
+                                        'text/plain',
+                                        'application/vnd.ms-excel'
+                                    ])
                                     ->maxSize(10240)
                                     ->storeFileNamesIn('header_file_name')
                                     ->getUploadedFileNameForStorageUsing(
@@ -881,7 +886,12 @@ class SalesOrderHSTable
                                     ->label('Detail CSV File')
                                     ->disk('local')
                                     ->directory('temp-imports')
-                                    ->acceptedFileTypes(['text/csv', 'application/csv', 'text/plain'])
+                                    ->acceptedFileTypes([
+                                        'text/csv',
+                                        'application/csv',
+                                        'text/plain',
+                                        'application/vnd.ms-excel'
+                                    ])
                                     ->maxSize(10240)
                                     ->storeFileNamesIn('detail_file_name')
                                     ->getUploadedFileNameForStorageUsing(
