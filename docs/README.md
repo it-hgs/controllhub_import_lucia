@@ -68,6 +68,23 @@ Panel untuk dokumentasi internal dan debugging.
 |----------|-------------|
 | [Database Schema](database-schema.md) | Schema database MySQL dan SQL Server |
 | [Workflow Overview](workflow-overview.md) | Overview arsitektur semua workflow |
+| [CHANGELOG](CHANGELOG.md) | Catatan perubahan sistem |
+| [Risk Register](risks/README.md) | Dokumentasi risiko |
+| [Archive](archive/README.md) | Dokumen yang sudah tidak berlaku |
+
+---
+
+## Risk Management
+
+| Risk ID | Risk | Level | Status |
+|---------|------|-------|--------|
+| [R001](risks/R001-sqlserver-timeout.md) | SQL Server Timeout | 🟠 High | Mitigated |
+| [R002](risks/R002-duplicate-invoice.md) | Duplicate Invoice | 🟠 High | Mitigated |
+| [R003](risks/R003-gantungan-slow.md) | Gantungan Query Slow | 🟡 Medium | Open |
+| [R004](risks/R004-stock-stale.md) | Stock Data Stale | 🟡 Medium | Accepted |
+| [R005](risks/R005-rcm-corruption.md) | RCM Data Corruption | 🟡 Medium | Mitigated |
+
+→ Detail: [Risk Register](risks/README.md)
 
 ---
 
@@ -86,6 +103,7 @@ Panel untuk dokumentasi internal dan debugging.
 ```
 docs/
 ├── README.md                    # <- You are here
+├── CHANGELOG.md                 # History perubahan
 ├── admin/                       # Admin Panel docs
 │   ├── README.md
 │   ├── panel-structure.md
@@ -100,6 +118,16 @@ docs/
 ├── developer/                   # Developer Panel docs
 │   ├── README.md
 │   └── panel-structure.md
+├── risks/                       # Risk Register
+│   ├── README.md
+│   ├── R001-sqlserver-timeout.md
+│   ├── R002-duplicate-invoice.md
+│   ├── R003-gantungan-slow.md
+│   ├── R004-stock-stale.md
+│   └── R005-rcm-corruption.md
+├── archive/                     # Deprecated docs
+│   ├── README.md
+│   └── {date}_{name}.md
 ├── database-schema.md           # Shared
 └── workflow-overview.md         # Shared
 ```
