@@ -3,7 +3,6 @@
 namespace App\Providers\Filament;
 
 use App\Filament\Pages\Auth\Login;
-use DiogoGPinto\AuthUIEnhancer\AuthUIEnhancerPlugin;
 use Filament\Enums\UserMenuPosition;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -43,15 +42,7 @@ class SalesPanelProvider extends PanelProvider
                 'panels::head.end',
                 fn () => \Illuminate\Support\Facades\Blade::render('@vite([\'resources/js/app.js\'])')
             )
-            ->plugins([
-                AuthUIEnhancerPlugin::make()
-                    ->showEmptyPanelOnMobile(false)
-                    ->mobileFormPanelPosition('top')
-                    ->formPanelPosition('right')
-                    ->formPanelWidth('35%')
-                    ->emptyPanelBackgroundImageOpacity('100%')
-                    ->emptyPanelBackgroundImageUrl(asset('assets/images/sales-bg.jpg')),
-            ])
+            ->plugins([])
             ->navigationGroups([
                 'Dashboard',
                 'Performance',

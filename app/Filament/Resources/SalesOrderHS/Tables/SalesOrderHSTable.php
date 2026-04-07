@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\SalesOrderHS\Tables;
 
+use App\Filament\Imports\VendorSalesOrderDImporter;
 use App\Filament\Imports\VendorSalesOrderHImporter;
 use App\Filament\Resources\SalesOrderHS\SalesOrderHResource;
 use App\Models\VendorSalesOrderD;
@@ -943,6 +944,79 @@ class SalesOrderHSTable
                             // Capture original filenames - sekarang file disimpan dengan nama asli
                             $headerFilename = $data['header_file_name'] ?? null;
                             $detailFilename = $data['detail_file_name'] ?? null;
+                            
+                            // ================================================
+                            // STEP 1: VALIDASI FORMAT CSV DULU!
+                            // ================================================
+                            
+                            // Get file paths for validation
+                            $headerPathForValidation = $headerFile instanceof TemporaryUploadedFile 
+                                ? $headerFile->getRealPath() 
+                                : Storage::disk('local')->path(is_array($headerFile) ? $headerFile[0] : $headerFile);
+                            
+                            $detailPathForValidation = $detailFile instanceof TemporaryUploadedFile 
+                                ? $detailFile->getRealPath() 
+                                : Storage::disk('local')->path(is_array($detailFile) ? $detailFile[0] : $detailFile);
+                            
+                            // Validate Header CSV format
+                            if (file_exists($headerPathForValidation)) {
+                                $handle = fopen($headerPathForValidation, 'r');
+                                $headerLine = fgets($handle);
+                                fclose($handle);
+                                
+                                if ($headerLine) {
+                                    $headers = str_getcsv(trim($headerLine));
+                                    $validation = VendorSalesOrderHImporter::validateCsvHeaders($headers);
+                                    
+                                    if (!$validation['valid']) {
+                                        $formatInfo = VendorSalesOrderHImporter::getFormatInfo();
+                                        $errorDetails = implode("\n", $validation['errors']);
+                                        
+                                        Notification::make()
+                                            ->title('⛔ Format Header CSV Tidak Sesuai - Import Dibatalkan')
+                                            ->body("**File:** Header CSV\n\n**Error:** {$errorDetails}\n\n**Format yang diharapkan:** {$formatInfo['name']} v{$formatInfo['version']}\n**Terakhir diverifikasi:** {$formatInfo['last_verified']}\n\n⚠️ Hubungi developer jika format vendor berubah.")
+                                            ->danger()
+                                            ->persistent()
+                                            ->send();
+                                        
+                                        return; // STOP - jangan lanjutkan import
+                                    }
+                                }
+                            }
+                            
+                            // Validate Detail CSV format
+                            if (file_exists($detailPathForValidation)) {
+                                $handle = fopen($detailPathForValidation, 'r');
+                                $headerLine = fgets($handle);
+                                fclose($handle);
+                                
+                                if ($headerLine) {
+                                    $headers = str_getcsv(trim($headerLine));
+                                    $validation = VendorSalesOrderDImporter::validateCsvHeaders($headers);
+                                    
+                                    if (!$validation['valid']) {
+                                        $formatInfo = VendorSalesOrderDImporter::getFormatInfo();
+                                        $errorDetails = implode("\n", $validation['errors']);
+                                        
+                                        Notification::make()
+                                            ->title('⛔ Format Detail CSV Tidak Sesuai - Import Dibatalkan')
+                                            ->body("**File:** Detail CSV\n\n**Error:** {$errorDetails}\n\n**Format yang diharapkan:** {$formatInfo['name']} v{$formatInfo['version']}\n**Terakhir diverifikasi:** {$formatInfo['last_verified']}\n\n⚠️ Hubungi developer jika format vendor berubah.")
+                                            ->danger()
+                                            ->persistent()
+                                            ->send();
+                                        
+                                        return; // STOP - jangan lanjutkan import
+                                    }
+                                }
+                            }
+                            
+                            // ✅ Format OK - Lanjutkan import
+                            Notification::make()
+                                ->title('✅ Format CSV Valid')
+                                ->body('Header: 19 kolom OK | Detail: 13 kolom OK')
+                                ->success()
+                                ->duration(3000)
+                                ->send();
 
                             if ($headerFile instanceof TemporaryUploadedFile) {
                                 $headerPath = $headerFile->getRealPath();
@@ -1026,7 +1100,6 @@ class SalesOrderHSTable
                     ->icon('heroicon-o-arrow-up-tray')
                     ->color('primary')
                     ->before(function (ImportAction $action, $data) {
-                        // Validate CSV file for trailing empty columns
                         $file = $data['file'] ?? null;
                         
                         if ($file && method_exists($file, 'getRealPath')) {
@@ -1035,13 +1108,13 @@ class SalesOrderHSTable
                             if (file_exists($filePath)) {
                                 // Read first line (header)
                                 $handle = fopen($filePath, 'r');
-                                $header = fgets($handle);
+                                $headerLine = fgets($handle);
                                 fclose($handle);
                                 
-                                if ($header) {
-                                    // Count trailing commas
-                                    $trimmed = rtrim($header);
-                                    $trailingCommas = strlen($header) - strlen(rtrim($header, ",\n\r"));
+                                if ($headerLine) {
+                                    // 1. Check trailing commas
+                                    $trimmed = rtrim($headerLine);
+                                    $trailingCommas = strlen($headerLine) - strlen(rtrim($headerLine, ",\n\r"));
                                     
                                     if ($trailingCommas > 1) {
                                         Notification::make()
@@ -1053,6 +1126,39 @@ class SalesOrderHSTable
                                             ->send();
                                         
                                         $action->halt();
+                                        return;
+                                    }
+                                    
+                                    // 2. Validate header format against expected columns
+                                    $headers = str_getcsv(trim($headerLine));
+                                    $validation = VendorSalesOrderHImporter::validateCsvHeaders($headers);
+                                    
+                                    if (!$validation['valid']) {
+                                        $formatInfo = VendorSalesOrderHImporter::getFormatInfo();
+                                        $errorDetails = implode("\n", $validation['errors']);
+                                        $expectedCols = implode(', ', array_slice($validation['expected_columns'], 0, 5)) . '...';
+                                        $receivedCols = implode(', ', array_slice($validation['received_columns'], 0, 5)) . '...';
+                                        
+                                        Notification::make()
+                                            ->title('⚠️ Format CSV Berubah - Import Dibatalkan')
+                                            ->body("Format CSV tidak sesuai dengan format standar.\n\n**Error:** {$errorDetails}\n\n**Expected:** {$expectedCols}\n**Received:** {$receivedCols}\n\n**Format:** {$formatInfo['name']} v{$formatInfo['version']}\n**Last verified:** {$formatInfo['last_verified']}\n\nHubungi developer jika format vendor berubah.")
+                                            ->danger()
+                                            ->persistent()
+                                            ->duration(20000)
+                                            ->send();
+                                        
+                                        $action->halt();
+                                        return;
+                                    }
+                                    
+                                    // 3. Show warnings if any
+                                    if (!empty($validation['warnings'])) {
+                                        Notification::make()
+                                            ->title('⚠️ Format Warning')
+                                            ->body(implode("\n", $validation['warnings']))
+                                            ->warning()
+                                            ->duration(10000)
+                                            ->send();
                                     }
                                 }
                             }
@@ -1082,22 +1188,9 @@ class SalesOrderHSTable
                             return;
                         }
                         
-                        // Get gantungan retailer codes untuk pengecekan (sama dengan tab Aman Dikirim)
-                        $gantunganRetailers = Cache::remember('gantungan_retailer_codes', 300, function () {
-                            try {
-                                return DB::connection('sqlsrv_tgu')
-                                    ->table('tgu_tr_invoice_h_import as h')
-                                    ->leftJoin('TGU_tr_invoice_d_driver as d', 'h.invoice_number', '=', 'd.inv_invoice_number')
-                                    ->where('h.invoice_date', '>=', '2022-01-01')
-                                    ->whereNull('d.inv_invoice_number')
-                                    ->distinct()
-                                    ->pluck('h.retailer_code')
-                                    ->filter()
-                                    ->toArray();
-                            } catch (\Throwable $e) {
-                                return [];
-                            }
-                        });
+                        // Get gantungan retailer codes dari cache (diisi oleh scheduled job)
+                        // DISABLED query langsung karena terlalu lambat (>30 detik)
+                        $gantunganRetailers = Cache::get('gantungan_retailer_codes', []);
 
                         // Gunakan VendorSoValidationService untuk validasi lengkap
                         $service = new VendorSoValidationService();

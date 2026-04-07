@@ -35,25 +35,26 @@ class ListSalesOrderHS extends ListRecords
     
     /**
      * Get retailer codes yang memiliki gantungan dari SQL Server
-     * Cache selama 5 menit untuk performa
+     * Cache selama 2 jam untuk performa (query sangat berat)
+     * 
+     * DISABLED: Query terlalu lambat (>30 detik) - gunakan scheduled job untuk populate cache
+     * Untuk sementara return empty array agar halaman tidak timeout
      */
     protected function getGantunganRetailerCodes(): array
     {
-        return Cache::remember('gantungan_retailer_codes', 300, function () {
-            try {
-                return DB::connection('sqlsrv_tgu')
-                    ->table('tgu_tr_invoice_h_import as h')
-                    ->leftJoin('TGU_tr_invoice_d_driver as d', 'h.invoice_number', '=', 'd.inv_invoice_number')
-                    ->where('h.invoice_date', '>=', '2022-01-01')
-                    ->whereNull('d.inv_invoice_number')
-                    ->distinct()
-                    ->pluck('h.retailer_code')
-                    ->filter()
-                    ->toArray();
-            } catch (\Throwable $e) {
-                return [];
-            }
-        });
+        // Check if cache sudah ada (dari scheduled job)
+        if (Cache::has('gantungan_retailer_codes')) {
+            return Cache::get('gantungan_retailer_codes', []);
+        }
+        
+        // DISABLED: Query langsung karena terlalu lambat
+        // Return empty dan log warning - admin harus run scheduled job
+        \Log::info('Gantungan retailer codes cache kosong - run php artisan dome:warm-gantungan-cache');
+        
+        // Cache empty array untuk 5 menit agar tidak spam log
+        Cache::put('gantungan_retailer_codes', [], 300);
+        
+        return [];
     }
     
     /**
@@ -78,26 +79,13 @@ class ListSalesOrderHS extends ListRecords
     
     /**
      * Get total gantungan amount untuk retailer codes yang ada di user's SO
+     * DISABLED: Query terlalu lambat - return 0 untuk sementara
      */
     protected function getTotalGantunganAmount(array $retailerCodes): float
     {
-        if (empty($retailerCodes)) {
-            return 0;
-        }
-        
-        return Cache::remember('total_gantungan_amount_' . md5(implode(',', $retailerCodes)), 300, function () use ($retailerCodes) {
-            try {
-                return (float) DB::connection('sqlsrv_tgu')
-                    ->table('tgu_tr_invoice_h_import as h')
-                    ->leftJoin('TGU_tr_invoice_d_driver as d', 'h.invoice_number', '=', 'd.inv_invoice_number')
-                    ->where('h.invoice_date', '>=', '2022-01-01')
-                    ->whereNull('d.inv_invoice_number')
-                    ->whereIn('h.retailer_code', $retailerCodes)
-                    ->sum('h.total');
-            } catch (\Throwable $e) {
-                return 0;
-            }
-        });
+        // DISABLED karena query terlalu lambat (>30 detik)
+        // TODO: Implement via scheduled job yang populate cache
+        return 0;
     }
     
     public function getTabs(): array

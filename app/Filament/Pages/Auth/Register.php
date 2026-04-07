@@ -3,7 +3,6 @@
 namespace App\Filament\Pages\Auth;
 
 use App\Models\HREmployee;
-use DiogoGPinto\AuthUIEnhancer\Pages\Auth\Concerns\HasCustomLayout;
 use Filament\Auth\Pages\Register as BaseRegister;
 use Filament\Forms\Components\TextInput;
 use Filament\Actions\Action;
@@ -20,7 +19,6 @@ use Illuminate\Auth\Events\Registered;
 
 class Register extends BaseRegister
 {
-    use HasCustomLayout;
     
     public function form(Schema $schema): Schema
     {
@@ -143,6 +141,13 @@ class Register extends BaseRegister
     protected function mutateFormDataBeforeRegister(array $data): array
     {
         $email = $data['email'];
+
+        // Skip HR validation for local development
+        if (app()->environment('local')) {
+            // Use email prefix as name for local testing
+            $data['name'] = ucfirst(explode('@', $email)[0]);
+            return $data;
+        }
 
         // Check against External MySQL DB
         $employee = HREmployee::where('Email', $email)->first();

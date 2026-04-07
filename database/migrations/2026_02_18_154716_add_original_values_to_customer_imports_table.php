@@ -11,10 +11,12 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('customer_imports', function (Blueprint $table) {
-            $table->json('original_values')->nullable()->after('changes_detected')
-                ->comment('Original values from SQL Server for comparison');
-        });
+        if (!Schema::hasColumn('customer_imports', 'original_values')) {
+            Schema::table('customer_imports', function (Blueprint $table) {
+                $table->json('original_values')->nullable()->after('changes_detected')
+                    ->comment('Original values from SQL Server for comparison');
+            });
+        }
     }
 
     /**

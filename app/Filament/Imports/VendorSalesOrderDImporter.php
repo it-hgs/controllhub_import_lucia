@@ -2,6 +2,7 @@
 
 namespace App\Filament\Imports;
 
+use App\Filament\Imports\Concerns\ValidatesCsvFormat;
 use App\Models\VendorSalesOrderD;
 use App\Models\VendorSalesOrderH;
 use Carbon\Carbon;
@@ -14,13 +15,27 @@ use Illuminate\Support\Facades\Log;
 /**
  * Importer untuk Vendor Sales Order Detail
  * 
- * CSV Format: dome477_salesorder_items_*_d.csv
+ * CSV Format: dome747_salesorder_items_*.csv (13 columns)
+ * Config: config/csv_formats.php -> vendor_sales_order_d
+ * 
  * Columns: site_code,sales_order_number,type,line_number,stock_keeping_unit,
  *          unit_quantity,unit,eaches_quantity,unit_price,gross_value,
  *          discount_percentage,line_net_value,last_updated_at
+ * 
+ * @see config/csv_formats.php for format validation
  */
 class VendorSalesOrderDImporter extends Importer
 {
+    use ValidatesCsvFormat;
+    
+    /**
+     * Config key for CSV format validation
+     * @see config/csv_formats.php
+     */
+    protected static function getCsvFormatKey(): string
+    {
+        return 'vendor_sales_order_d';
+    }
     protected static ?string $model = VendorSalesOrderD::class;
 
     /**
@@ -88,7 +103,21 @@ class VendorSalesOrderDImporter extends Importer
                     'sales order number', 'no_so', 'nomor_so', 'so', 'order_no',
                     'salesordernumber', 'ordernumber', 'po_number', 'ponumber'
                 ]))
-                ->rules(['required', 'string', 'max:100']),
+                ->rules([
+                    'required',
+                    'string',
+                    'max:100',
+                    // Tidak boleh null, kosong, "0", atau mengandung spasi
+                    function (string $attribute, $value, $fail) {
+                        $trimmed = trim($value ?? '');
+                        if ($trimmed === '' || $trimmed === '0') {
+                            $fail('Sales Order Number tidak boleh kosong atau 0.');
+                        }
+                        if (preg_match('/\s/', $trimmed)) {
+                            $fail('Sales Order Number tidak boleh mengandung spasi.');
+                        }
+                    },
+                ]),
 
             ImportColumn::make('type')
                 ->ignoreBlankState()
@@ -294,10 +323,15 @@ class VendorSalesOrderDImporter extends Importer
     public function resolveRecord(): ?VendorSalesOrderD
     {
         $userId = Auth::id();
-        $soNumber = $this->data['sales_order_number'] ?? null;
+        $soNumber = trim($this->data['sales_order_number'] ?? '');
         $lineNumber = $this->data['line_number'] ?? 0;
 
-        if (empty($soNumber)) {
+        // Validasi: tidak boleh null, kosong, "0", atau mengandung spasi
+        if (empty($soNumber) || $soNumber === '0' || preg_match('/\s/', $soNumber)) {
+            Log::warning('VendorSalesOrderD: SO Number tidak valid (kosong, 0, atau ada spasi)', [
+                'raw_value' => $this->data['sales_order_number'] ?? 'NULL',
+                'line_number' => $lineNumber,
+            ]);
             return null;
         }
 

@@ -5,10 +5,7 @@ namespace App\Providers\Filament;
 use App\Filament\Pages\Auth\Login;
 use App\Filament\Pages\Auth\Register;
 use BezhanSalleh\FilamentShield\FilamentShieldPlugin;
-use Caresome\FilamentAuthDesigner\AuthDesignerPlugin;
-use Caresome\FilamentAuthDesigner\Enums\AuthLayout;
-use Caresome\FilamentAuthDesigner\Enums\MediaDirection;
-use DiogoGPinto\AuthUIEnhancer\AuthUIEnhancerPlugin;
+
 use Filament\Enums\UserMenuPosition;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -61,13 +58,6 @@ class AdminPanelProvider extends PanelProvider
             ])
             // ->spa()
             ->plugins([
-                AuthUIEnhancerPlugin::make()
-                    ->showEmptyPanelOnMobile(false)
-                    ->mobileFormPanelPosition('top')
-                    ->formPanelPosition('right')
-                    ->formPanelWidth('35%')
-                    ->emptyPanelBackgroundImageOpacity('100%')
-                    ->emptyPanelBackgroundImageUrl(asset('assets/images/accounting.jpg')),
                 FilamentShieldPlugin::make()
                     ->navigationGroup('App Settings') 
                     ->navigationLabel('Role & Permissions'),
@@ -82,7 +72,8 @@ class AdminPanelProvider extends PanelProvider
                 'Master Data',
                 'App Settings',
             ])
-            ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
+            // Disable widget auto-discovery when SQL Server unavailable in local
+            // ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
             ->widgets([
                 AccountWidget::class,
             ])

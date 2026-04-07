@@ -66,7 +66,11 @@ class RetailerResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
-        return number_format(static::getModel()::count());
+        try {
+            return number_format(static::getModel()::count());
+        } catch (\Exception $e) {
+            return null; // Skip badge if SQL Server unavailable
+        }
     }
 
     public static function getNavigationBadgeColor(): ?string

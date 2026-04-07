@@ -25,8 +25,8 @@ return new class extends Migration
             $table->string('filter_hash', 32)->nullable(); // MD5 of filter params
             
             // Expiration
-            $table->timestamp('cached_at');
-            $table->timestamp('expires_at');
+            $table->timestamp('cached_at')->useCurrent();
+            $table->timestamp('expires_at')->nullable();
             
             // Analytics
             $table->integer('hit_count')->default(0);
